@@ -271,11 +271,15 @@ def main():
             if type(request_id) is not int or not 0<request_id<2**53:raise UserError('잘못된 요청 번호입니다.')
             action=message.get('action');payload=message.get('payload',{})
             if not isinstance(action,str) or not isinstance(payload,dict):raise UserError('잘못된 요청입니다.')
-            if action=='check_update':
+            if action in ('check_update','prepare_update'):
                 def update():
                     try:
-                        from update_core import latest_release
-                        release=latest_release();send(dict(id=request_id,ok=True,data=dict(version=release.version,url=release.page)))
+                        from installer_update import check,prepare
+                        if action=='prepare_update':
+                            if args.diagnostic:raise UserError('Diagnostic installation is disabled')
+                            result=prepare(app.VERSION)
+                        else:result=check(app.VERSION)[0]
+                        send(dict(id=request_id,ok=True,data=result))
                     except Exception as error:send(dict(id=request_id,ok=False,error=tr(str(error))))
                 threading.Thread(target=update,daemon=True,name='Lexift-ReleaseCheck').start();return
             result=dispatch(action,payload);send(dict(id=request_id,ok=True,data=result))

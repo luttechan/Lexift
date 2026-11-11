@@ -87,3 +87,11 @@ for key in ('잘못된 요청 번호입니다.','잘못된 요청입니다.','�
     ROWS[key]=ROWS['설정 값을 확인하세요.']
 for key in ('지원하지 않는 기능입니다.','지원하지 않는 설정입니다.','지원하지 않는 언어입니다.','진단 모드에서만 사용할 수 있습니다.','확인이 필요한 작업입니다.','기본값 복원을 확인하세요.'):
     ROWS[key]=ROWS['지원하지 않는 요청입니다.']
+
+ROWS.update({
+'최신 버전입니다.':('You are up to date.','最新バージョンです。','已是最新版本。','已是最新版本。','Vous êtes à jour.','Ya está actualizado.','Установлена последняя версия.','Sie sind auf dem neuesten Stand.'),
+'업데이트를 다운로드하고 있습니다.':('Downloading update…','更新をダウンロード中…','正在下载更新…','正在下載更新…','Téléchargement…','Descargando actualización…','Загрузка обновления…','Update wird heruntergeladen…'),
+'업데이트 및 재시작':('Update and restart','更新して再起動','更新并重启','更新並重新啟動','Mettre à jour et redémarrer','Actualizar y reiniciar','Обновить и перезапустить','Aktualisieren und neu starten'),
+})
+
+ROWS.update({'자동 업데이트는 설치기로 설치한 Lexift에서 사용할 수 있습니다.':('Automatic updates require an installed copy of Lexift.','自動更新はインストール版のLexiftで利用できます。','自动更新仅适用于安装版 Lexift。','自動更新僅適用於安裝版 Lexift。','Les mises à jour automatiques nécessitent une version installée de Lexift.','Las actualizaciones automáticas requieren una copia instalada de Lexift.','Автообновление доступно в установленной версии Lexift.','Automatische Updates erfordern eine installierte Version von Lexift.')})

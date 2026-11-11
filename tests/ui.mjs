@@ -79,5 +79,7 @@ try{
     check(`Notice window is transparent ${scheme}`,await page.evaluate(()=>getComputedStyle(document.body).backgroundColor==='rgba(0, 0, 0, 0)'));
   }
   await capture('notice-dark');
+  await page.setViewportSize({width:1120,height:820});await page.goto(url+'/?preview=1');
+  check('Sidebar version reflects runtime version',await page.locator('.brand-version').textContent()==='v1.2.2');
   check('No frontend exceptions',errors.length===0);await writeFile(join(root,'verification/ui.json'),JSON.stringify({passed:true,checks,errors},null,2));console.log(JSON.stringify({passed:true,checks:checks.length}));
 }finally{await browser.close();server.close()}

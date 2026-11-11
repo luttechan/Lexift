@@ -117,10 +117,23 @@ static IAccessible* focusedMsaa(HWND target) {
     return object;
 }
 static bool ia2Substring(KsAccessibleText* text,LONG start,LONG end,std::wstring& value) {
+    if(start==end && start>=0){value.clear();return true;}
     BSTR content=nullptr;HRESULT hr=text->get_text(start,end,&content);
     if(FAILED(hr)){if(content)SysFreeString(content);return false;}
     value=content?std::wstring(content,SysStringLen(content)):L"";
     SysFreeString(content);return value.size()==(size_t)(end-start);
+}
+// Gecko may report no caret (-1/S_FALSE) for an empty focused search box.
+// An empty baseline is safe only while the field is still confirmed empty.
+static bool ia2Caret(KsAccessibleText* text,LONG length,LONG& caret) {
+    HRESULT hr=text->get_caretOffset(&caret);
+    if(FAILED(hr))return false;
+    if(caret==-1 && length==0 && inlineObserveEmpty) {
+        LONG confirmed=-1;
+        if(FAILED(text->get_nCharacters(&confirmed)) || confirmed!=0)return false;
+        caret=0;
+    }
+    return caret>=0 && caret<=length;
 }
 static bool readIa2Object(IAccessible* object,Ia2Snapshot& result) {
     auto self=ia2Self();VARIANT state,role;VariantInit(&state);VariantInit(&role);
@@ -149,8 +162,8 @@ static bool readIa2Object(IAccessible* object,Ia2Snapshot& result) {
         if(FAILED(result.text->get_selection(0,&selectionStart,&selectionEnd)) ||
            (selectionStart!=selectionEnd && !inlineObserveEmpty))return false;
     }
-    if(result.text->get_caretOffset(&caret)!=S_OK || caret<0 || (!caret && !inlineObserveEmpty) ||
-       FAILED(result.text->get_nCharacters(&length)) || caret>length)return false;
+    if(FAILED(result.text->get_nCharacters(&length)) || length<0 ||
+       !ia2Caret(result.text,length,caret) || (!caret && !inlineObserveEmpty))return false;
     const LONG observedCaret=caret;
     LONG right=caret;
     if(selectionStart!=selectionEnd) {
@@ -176,7 +189,7 @@ static bool readIa2Object(IAccessible* object,Ia2Snapshot& result) {
         result.caret={x,y,x,y+height};result.positioned=true;
     }
     LONG after=-1;
-    if(!result.positioned || result.text->get_caretOffset(&after)!=S_OK || after!=observedCaret)return false;
+    if(!result.positioned || !ia2Caret(result.text,length,after) || after!=observedCaret)return false;
     if(result.selected) {
         LONG start=-1,end=-1;
         return SUCCEEDED(result.text->get_selection(0,&start,&end)) && start==selectionStart && end==selectionEnd;

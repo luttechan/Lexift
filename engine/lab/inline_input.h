@@ -508,9 +508,17 @@ public:
         if(stop)CloseHandle(stop);
     }
 };
-static void CALLBACK inlineChanged(HWINEVENTHOOK,DWORD event,HWND,LONG,LONG,DWORD,DWORD) {
-    // Delivery wakes MsgWaitForMultipleObjects; never query COM in the hook.
-    if(event==EVENT_OBJECT_FOCUS) { ia2FocusDirty=true; resetTyping(); }
+static HWND lastFocusEventWindow=nullptr;
+static LONG lastFocusEventObject=0,lastFocusEventChild=0;
+static void CALLBACK inlineChanged(HWINEVENTHOOK,DWORD event,HWND window,LONG object,LONG child,DWORD,DWORD) {
+    // Ignore background accessibility traffic and duplicate Gecko focus events.
+    // Real keyboard/mouse navigation still establishes a fresh typing boundary.
+    if(event!=EVENT_OBJECT_FOCUS || !window || GetAncestor(window,GA_ROOT)!=GetForegroundWindow())return;
+    ia2FocusDirty=true;
+    if(window!=lastFocusEventWindow || object!=lastFocusEventObject || child!=lastFocusEventChild) {
+        lastFocusEventWindow=window;lastFocusEventObject=object;lastFocusEventChild=child;
+        resetTyping();
+    }
 }
 static std::string kanaAlternativesJson(const reading::Result& reading) {
     std::string values="[";

@@ -11,7 +11,7 @@ static bool inlineObserveEmpty=false;
 #define STUB(name,args) HRESULT STDMETHODCALLTYPE name args override{return E_NOTIMPL;}
 struct TextProvider : KsAccessible2,KsAccessibleText,KsEditableText,IServiceProvider {
     ULONG refs=1;LONG state=STATE_SYSTEM_FOCUSED,msaaRole=ROLE_SYSTEM_TEXT,ia2State=0x8,selections=0,begin=0,end=0;
-    bool serviceOnly=false,asynchronousSelection=false,ignoreReplacement=false;
+    bool missingEmptyCaret=false,serviceOnly=false,asynchronousSelection=false,ignoreReplacement=false;
     LONG replacementCalls=0;
     LONG deferredReads=0;DWORD readDelay=0;bool pendingEdit=false;std::wstring deferredValue;
     LONG selectionWrites=0;
@@ -53,7 +53,7 @@ struct TextProvider : KsAccessible2,KsAccessibleText,KsEditableText,IServiceProv
     }
     HRESULT STDMETHODCALLTYPE addSelection(LONG a,LONG b)override{selectionWrites++;if(!asynchronousSelection){selections=1;begin=a;end=b;}return S_OK;}
     STUB(get_attributes,(LONG,LONG*,LONG*,BSTR*))
-    HRESULT STDMETHODCALLTYPE get_caretOffset(LONG* out)override{*out=caret;return S_OK;}
+    HRESULT STDMETHODCALLTYPE get_caretOffset(LONG* out)override{*out=(missingEmptyCaret&&value.empty())?-1:caret;return *out==-1?S_FALSE:S_OK;}
     HRESULT STDMETHODCALLTYPE get_characterExtents(LONG offset,int,LONG* x,LONG* y,LONG* w,LONG* h)override {
         if(!endGeometry && offset==caret)return E_FAIL;
         *x=-1200+offset*10;*y=300;*w=10;*h=24;return S_OK;
@@ -183,6 +183,17 @@ int main(){
     {
         TextProvider expired;Ia2Snapshot snapshot;readIa2Object(&expired,snapshot);ULONGLONG deadline=GetTickCount64()+1;Sleep(5);
         check("expired budget never submits a replacement",!replaceIa2(snapshot,L"ご馳走様",deadline) && expired.replacementCalls==0);
+    }
+    {
+        TextProvider empty;empty.value=L"";empty.caret=0;empty.missingEmptyCaret=true;
+        inlineObserveEmpty=true;
+        {Ia2Snapshot snapshot;check("Firefox empty search caret permits protected baseline",readIa2Object(&empty,snapshot)&&snapshot.token.empty()&&snapshot.end==0);}
+        inlineObserveEmpty=false;
+        {Ia2Snapshot snapshot;check("empty search cannot become a conversion candidate",!readIa2Object(&empty,snapshot));}
+    }
+    {
+        TextProvider broken;broken.caret=-1;inlineObserveEmpty=true;
+        Ia2Snapshot snapshot;check("missing caret in nonempty field remains rejected",!readIa2Object(&broken,snapshot));inlineObserveEmpty=false;
     }
     printf("{\"passed\":%d,\"failed\":%d,\"fixture\":\"IAccessible2 COM provider\",\"firefox_end_to_end\":false}\n",passed,failed);
     return failed?1:0;

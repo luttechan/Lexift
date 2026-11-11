@@ -18,6 +18,7 @@ struct Engine {
     generation: AtomicU64,
     quitting: AtomicBool,
     startup_finished: AtomicBool,
+    updating: AtomicBool,
     startup_changed: tokio::sync::Notify,
     error: Mutex<Option<String>>,
     selector: Mutex<Value>,
@@ -217,7 +218,7 @@ impl Engine {
             self.pending.lock().unwrap().remove(&id);
             return Err(self.error.lock().unwrap().clone().unwrap_or(error));
         }
-        match tokio::time::timeout(Duration::from_secs(25), receive).await {
+        match tokio::time::timeout(Duration::from_secs(if action=="prepare_update" {600} else {25}), receive).await {
             Ok(Ok(result)) => result,
             _ => { self.pending.lock().unwrap().remove(&id); Err("입력 엔진의 응답이 지연되고 있습니다.".into()) }
         }
@@ -439,6 +440,27 @@ fn window_action(app: tauri::AppHandle, action: String) -> Result<(), String> {
 fn restart_engine(app: tauri::AppHandle, engine: tauri::State<'_, Arc<Engine>>) -> Result<(), String> { engine.inner().start(app) }
 
 #[tauri::command]
+async fn install_update(app:tauri::AppHandle,engine:tauri::State<'_,Arc<Engine>>) -> Result<(),String> {
+    if std::env::args().any(|arg|arg=="--diagnostic") {return Err("Diagnostic installation is disabled".into());}
+    let executable=std::env::current_exe().map_err(|e|e.to_string())?;
+    if executable.file_name().and_then(|s|s.to_str())!=Some("lexift-desktop.exe") {
+        return Err("자동 업데이트는 설치기로 설치한 Lexift에서 사용할 수 있습니다.".into());
+    }
+    if engine.updating.compare_exchange(false,true,Ordering::SeqCst,Ordering::SeqCst).is_err() {return Err("Update already running".into());}
+    let outcome=async {
+    let result=engine.inner().request("prepare_update",json!({})).await?;
+    let installer=PathBuf::from(result["path"].as_str().ok_or("Installer missing")?);
+    let cache=PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("Cache missing")?).join("Lexift/updates").canonicalize().map_err(|e|e.to_string())?;
+    let installer=installer.canonicalize().map_err(|e|e.to_string())?;
+    if !installer.starts_with(cache) || installer.extension().and_then(|s|s.to_str())!=Some("exe") {return Err("Invalid installer path".into());}
+    Command::new(installer).args(["/P","/R","/UPDATE"]).spawn().map_err(|e|e.to_string())?;
+    engine.quitting.store(true,Ordering::SeqCst);engine.stop();app.exit(0);Ok(())
+    }.await;
+    if outcome.is_err() {engine.updating.store(false,Ordering::SeqCst);}
+    outcome
+}
+
+#[tauri::command]
 fn open_external(destination: String) -> Result<(), String> {
     let url = match destination.as_str() {
         "github" => "https://github.com/luttechan/Lexift", "manual" => "https://luttechan.github.io/lexift/guide/1.1.0/ko.html",
@@ -475,7 +497,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| { if let Some(window) = app.get_webview_window("main") { let _ = window.show(); let _ = window.set_focus(); } }))
         .manage(engine)
-        .invoke_handler(tauri::generate_handler![engine_command, ui_ready, window_action, restart_engine, open_external, quit_app, selector_snapshot, selector_present, popup_snapshot, popup_present])
+        .invoke_handler(tauri::generate_handler![engine_command, install_update, ui_ready, window_action, restart_engine, open_external, quit_app, selector_snapshot, selector_present, popup_snapshot, popup_present])
         .setup(move |app| {
             use tauri::tray::{MouseButton,TrayIconBuilder,TrayIconEvent};
             let mut tray=TrayIconBuilder::with_id("lexift").tooltip("Lexift").show_menu_on_left_click(false)

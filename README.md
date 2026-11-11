@@ -1,12 +1,12 @@
-# Lexift 1.2.1
+# Lexift 1.2.2
 
 한글 발음으로 일본어와 중국어를 입력하는 Windows 도구입니다.
 
 [Windows 설치기](https://github.com/luttechan/Lexift/releases/latest) · [공식 사이트 및 사용 설명서](https://luttechan.github.io/lexift/)
 
-- 알림 테두리와 그림자 제거
-- 알림이 겹칠 때 종료되지 않는 문제 수정
-- 업데이트 보안 연결 처리 개선
+- Firefox 검색창 입력 감지 개선
+- 프로그램 내 업데이트 및 재시작
+- 로고 위 현재 버전 표시
 
 언어 선택 메뉴, 한일·한중 후보창, 상태 알림은 React와 Tauri로 표시합니다. 트레이는 Tauri의 Windows 메뉴를 사용합니다. 입력 엔진은 네이티브 모듈로 발음과 확정 키를 처리하며, PySide6로 타이머와 자식 프로세스를 관리합니다.
 
