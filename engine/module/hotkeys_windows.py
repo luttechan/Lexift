@@ -169,13 +169,15 @@ def _send_caps_tap() -> None:
 
 class CapsQHook:
     """Compatibility name: supports any HotkeyBinding, not just Caps+Q."""
-    def __init__(self, on_hotkey: Callable[[int], None], binding: HotkeyBinding | None = None, on_ime=None, secondary_key='A', on_chinese=None, tertiary_key='C', on_traditional=None, quaternary_key='T',cycle_key=None,on_tone=None):
+    def __init__(self, on_hotkey: Callable[[int], None], binding: HotkeyBinding | None = None, on_ime=None, secondary_key='A', on_chinese=None, tertiary_key='C', on_traditional=None, quaternary_key='T',cycle_key=None,on_tone=None,on_russian=None,fifth_key="R"):
         self.on_hotkey = on_hotkey
         self.on_ime = on_ime
         self.secondary_key = secondary_key
         self.on_chinese = on_chinese
         self.tertiary_key = tertiary_key
         self.on_traditional=on_traditional
+        self.on_russian=on_russian
+        self.fifth_key=fifth_key
         self.quaternary_key=quaternary_key
         self.cycle_key=cycle_key
         self.on_tone=on_tone
@@ -243,6 +245,7 @@ class CapsQHook:
             native.ks_set_ime_guard_key(ime_key)
             native.ks_set_tertiary(key_vk(self.tertiary_key) if self.on_chinese else 0)
             native.ks_set_quaternary(key_vk(self.quaternary_key) if self.on_traditional else 0)
+            native.ks_set_fifth(key_vk(self.fifth_key) if self.on_russian else 0)
             native.ks_set_cycle_key(key_vk(self.cycle_key) if self.cycle_key else 0)
         except (OSError, RuntimeError) as error:
             self.error = f"키보드 후크 등록 실패 ({error})"
@@ -255,6 +258,8 @@ class CapsQHook:
                 if msg.message == COMMAND_MESSAGE:
                     if 4<=msg.wParam<=8 and self.on_tone:
                         self.on_tone(0,int(msg.wParam)-4)
+                    elif msg.wParam == 9 and self.on_russian:
+                        self.on_russian(0)
                     elif msg.wParam == 3 and self.on_traditional:
                         self.on_traditional(0)
                     elif msg.wParam == 2 and self.on_chinese:
@@ -288,7 +293,7 @@ class HotkeyGroup:
             raise RuntimeError('단축키가 겹칩니다. 서로 다른 조합을 선택하세요.')
         if on_tone and any(b.mode=='caps' and b.key in '01234' for b in bindings):raise RuntimeError('Tone shortcuts conflict')
         caps=[entry for entry in entries if entry[0].mode=='caps']
-        if len(caps)>4:raise ValueError('At most four Caps Lock shortcuts are supported')
+        if len(caps)>5:raise ValueError('At most five Caps Lock shortcuts are supported')
         self.hooks=[CapsQHook(callback,binding) for binding,callback in entries if binding.mode!='caps']
         if caps or on_tone:
             if not caps:caps=[(HotkeyBinding('caps','Q'),None)]
@@ -299,6 +304,8 @@ class HotkeyGroup:
                 kwargs.update(on_chinese=caps[2][1],tertiary_key=caps[2][0].key)
             if len(caps)>3:
                 kwargs.update(on_traditional=caps[3][1],quaternary_key=caps[3][0].key)
+            if len(caps)>4:
+                kwargs.update(on_russian=caps[4][1],fifth_key=caps[4][0].key)
             self.hooks.append(CapsQHook(caps[0][1],caps[0][0],on_tone=on_tone,**kwargs))
 
     def start(self):

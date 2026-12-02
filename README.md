@@ -1,40 +1,30 @@
-# Lexift 1.2.2
+# Lexift 1.4
 
-한글 발음으로 일본어와 중국어를 입력하는 Windows 도구입니다.
+**Shift the Way You Learn.**
 
-[Windows 설치기](https://github.com/luttechan/Lexift/releases/latest) · [공식 사이트 및 사용 설명서](https://luttechan.github.io/lexift/)
+Windows 입력기를 단축키로 전환하고, 발음으로 일본어·중국어·러시아어를 입력합니다.
 
-- Firefox 검색창 입력 감지 개선
-- 프로그램 내 업데이트 및 재시작
-- 로고 위 현재 버전 표시
+[Windows 설치기](https://github.com/luttechan/Lexift/releases/latest) / [공식 사이트](https://luttechan.github.io/lexift/) / [사용 설명서](https://luttechan.github.io/lexift/guide/1.4.0/ko.html)
 
-언어 선택 메뉴, 한일·한중 후보창, 상태 알림은 React와 Tauri로 표시합니다. 트레이는 Tauri의 Windows 메뉴를 사용합니다. 입력 엔진은 네이티브 모듈로 발음과 확정 키를 처리하며, PySide6로 타이머와 자식 프로세스를 관리합니다.
+| 기능 | 기본 단축키 |
+| --- | --- |
+| 입력 언어 전환 | Caps + Q |
+| 일본어 | Caps + J |
+| 중국어 간체 | Caps + C |
+| 번체 / 주음부호 | Caps + T |
+| 러시아어 한글 / 로마자 | Caps + R |
 
-## 소스
-
-- `src/App.tsx`: 메인 UI
-- `src/Selector.tsx`: Caps 선택 메뉴
-- `src/styles.css`: 공통 디자인과 시스템 테마
-- `src/locales.json`: 표시 문구
-- `engine/module/desktop_messages.py`: 새 번역 원본
-- `src-tauri/src/main.rs`: Windows 호스트와 엔진 연결
-- `engine/bridge.py`: Python 엔진 어댑터
-- `engine/desktop_selector.py`: 선택 메뉴 상태 및 키 처리
+러시아어 로마자에 복수 표기 후보를 추가했습니다. `vse`를 입력하면 `все`, `всё`가 나옵니다. 1.4에서는 로고와 설정 화면을 정리하고 긴 입력, 후보창과 알림창 표시, 시작 상태 오류를 수정했습니다.
 
 ## 빌드
 
-Zig 0.14.1을 PATH에 추가하거나 KANASHIFT_ZIG에 실행 파일 경로를 지정합니다.
-
-Node.js 22.12 이상, pnpm, Rust MSVC, Visual Studio C++ 빌드 도구가 필요합니다. 엔진 빌드에는 Python 3.12.16 이상, `engine/module/requirements.txt`, PyInstaller 6.22.3 이상이 필요합니다.
+Node.js 22.12 이상, pnpm, Rust MSVC, Visual Studio C++ 빌드 도구, Python 3.12, PyInstaller, Zig 0.14.1이 필요합니다. `engine/module/requirements.txt`의 의존성을 설치한 뒤 실행합니다.
 
 ```powershell
 pnpm install --frozen-lockfile
-python scripts/build_locales.py
 .\build.ps1 -RebuildEngine -Installer
 ```
 
-일반 실행에는 Node.js와 Python 설치가 필요하지 않습니다. Windows 10/11 x64 및 WebView2 Runtime이 필요합니다. 네이티브 모듈은 범용 x86-64 기준을 유지합니다.
-
-`--diagnostic`은 임시 설정을 사용하며 전역 키보드 후크를 설치하지 않습니다. `verification/`에 검사 결과를 보관합니다. 다른 프로그램에 직접 입력하는 호환성 검사는 이 결과에 포함하지 않습니다.
+일반 실행에는 Windows 10/11 x64와 WebView2 Runtime이 필요합니다.
 
 MIT. Translation (JP) & QA: 루노.

@@ -11,6 +11,7 @@ static bool inlineObserveEmpty=false;
 #define STUB(name,args) HRESULT STDMETHODCALLTYPE name args override{return E_NOTIMPL;}
 struct TextProvider : KsAccessible2,KsAccessibleText,KsEditableText,IServiceProvider {
     ULONG refs=1;LONG state=STATE_SYSTEM_FOCUSED,msaaRole=ROLE_SYSTEM_TEXT,ia2State=0x8,selections=0,begin=0,end=0;
+    bool stableIdentity=false;LONG nodeID=1;HWND providerWindow=(HWND)10;
     bool missingEmptyCaret=false,serviceOnly=false,asynchronousSelection=false,ignoreReplacement=false;
     LONG replacementCalls=0;
     LONG deferredReads=0;DWORD readDelay=0;bool pendingEdit=false;std::wstring deferredValue;
@@ -45,6 +46,10 @@ struct TextProvider : KsAccessible2,KsAccessibleText,KsEditableText,IServiceProv
     STUB(get_nRelations,(LONG*)) STUB(get_relation,(LONG,IUnknown**)) STUB(get_relations,(LONG,IUnknown**,LONG*))
     STUB(role,(LONG*)) STUB(scrollTo,(int)) STUB(scrollToPoint,(int,LONG,LONG)) STUB(get_groupPosition,(LONG*,LONG*,LONG*))
     HRESULT STDMETHODCALLTYPE get_states(LONG* out)override{*out=ia2State;return S_OK;}
+    STUB(get_extendedRole,(BSTR*)) STUB(get_localizedExtendedRole,(BSTR*)) STUB(get_nExtendedStates,(LONG*))
+    STUB(get_extendedStates,(LONG,BSTR**,LONG*)) STUB(get_localizedExtendedStates,(LONG,BSTR**,LONG*))
+    HRESULT STDMETHODCALLTYPE get_uniqueID(LONG* out)override{*out=nodeID;return stableIdentity?S_OK:E_NOTIMPL;}
+    HRESULT STDMETHODCALLTYPE get_windowHandle(HWND* out)override{*out=providerWindow;return stableIdentity?S_OK:E_NOTIMPL;}
     HRESULT STDMETHODCALLTYPE QueryService(REFGUID service,REFIID iid,void** out)override {
         *out=nullptr;if(!IsEqualIID(service,IID_IAccessible))return E_NOINTERFACE;
         if(IsEqualIID(iid,ksTextIID))*out=(KsAccessibleText*)this;
@@ -83,6 +88,17 @@ struct TextProvider : KsAccessible2,KsAccessibleText,KsEditableText,IServiceProv
 static int passed=0,failed=0;
 static void check(const char* name,bool ok){printf("{\"test\":\"%s\",\"passed\":%s}\n",name,ok?"true":"false");ok?passed++:failed++;}
 int main(){
+    {
+        TextProvider oldProxy,newProxy;oldProxy.stableIdentity=newProxy.stableIdentity=true;
+        Ia2Snapshot a,b;check("same field survives proxy replacement",readIa2Object(&oldProxy,a) && readIa2Object(&newProxy,b) && a.identity!=b.identity && sameIa2(a,b));
+        check("stable key survives proxy replacement",ia2IdentityKey(a)==ia2IdentityKey(b));
+        b.uniqueID++;check("different node ID refused",!sameIa2(a,b));
+        b.uniqueID=a.uniqueID;b.providerWindow=(HWND)11;check("ID in another window refused",!sameIa2(a,b));
+    }
+    for(LONG flag:{4L,0x4000L}) {
+        TextProvider dead;dead.ia2State|=flag;Ia2Snapshot snapshot;
+        check("stale provider refreshed without reading",!readIa2Object(&dead,snapshot) && snapshot.stale && !snapshot.blocked && dead.reads==0);
+    }
     TextProvider provider;
     {
         Ia2Snapshot a,b;check("editable text snapshot",readIa2Object(&provider,a));

@@ -1871,7 +1871,7 @@ dependencies = [
 
 [[package]]
 name = "lexift-desktop"
-version = "1.2.2"
+version = "1.4.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1879,6 +1879,8 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-single-instance",
  "tokio",
+ "webview2-com",
+ "windows-core",
 ]
 
 [[package]]

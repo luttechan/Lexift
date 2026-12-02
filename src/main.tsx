@@ -1,5 +1,6 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
+import { flushSync } from 'react-dom';
 import App from './App';
 import './styles.css';
 
@@ -7,4 +8,7 @@ if (new URLSearchParams(location.search).has('notice-popup')) {
   document.documentElement.classList.add('notice-window');
 }
 
-ReactDOM.createRoot(document.getElementById('root')!).render(<React.StrictMode><App /></React.StrictMode>);
+// Hidden tool windows have no initial paint to flush deferred React effects.
+// Install their IPC subscriptions during the initial commit instead.
+const root=ReactDOM.createRoot(document.getElementById('root')!);
+flushSync(()=>root.render(<React.StrictMode><App /></React.StrictMode>));

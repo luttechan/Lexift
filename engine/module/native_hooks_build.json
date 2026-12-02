@@ -2,6 +2,6 @@
   "abi": 6,
   "target": "x86_64-windows-gnu",
   "cpu": "baseline",
-  "source_sha256": "5bd6925ac862f9b0e895e4ebcfbed351f2c0dbff38fab8fe1da52baca00c5bd0",
-  "dll_sha256": "2e2a7904131cd9e53f652f7c45d0d89cc0220ebfda5c9aaa161d4b437214c872"
+  "source_sha256": "8867e4c3ddac19caef517421e7f16e5ce6666cf9f0bbbb6806d6ad99d888679a",
+  "dll_sha256": "59fa4b18add2f7b16b358d6c5911aa527773ebfe3fa31d1ded0d4146ae5eb46e"
 }

@@ -9,6 +9,36 @@ use tokio::sync::oneshot;
 const MAX_FRAME: usize = 16 * 1024 * 1024;
 type Reply = oneshot::Sender<Result<Value, String>>;
 
+fn memory_mode(window:&tauri::WebviewWindow,low:bool) {
+    // This is a WebView2 cache policy, not process suspension: IPC and scripts
+    // keep running, so a hidden candidate can still receive its next frame.
+    let _=window.with_webview(move |webview| unsafe {
+        use windows_core::Interface;
+        use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2_19,COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL};
+        let Ok(core)=webview.controller().CoreWebView2() else {return;};
+        let Ok(core)=core.cast::<ICoreWebView2_19>() else {return;};
+        let requested=COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL(if low {1} else {0});
+        let mut current=COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL(0);
+        if core.MemoryUsageTargetLevel(&mut current).is_ok() && current==requested {return;}
+        let _=core.SetMemoryUsageTargetLevel(requested);
+    });
+}
+
+#[tauri::command]
+async fn memory_snapshot(window:tauri::WebviewWindow) -> Result<Value,String> {
+    if !std::env::args().any(|arg|arg=="--diagnostic") {return Err("Diagnostic mode required".into());}
+    let (send,receive)=oneshot::channel();
+    window.with_webview(move |webview| unsafe {
+        use windows_core::Interface;
+        use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2_19,COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL};
+        let level=webview.controller().CoreWebView2().ok()
+            .and_then(|core|core.cast::<ICoreWebView2_19>().ok())
+            .and_then(|core|{let mut level=COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL(0);core.MemoryUsageTargetLevel(&mut level).ok().map(|_|level.0)});
+        let _=send.send(json!({"supported":level.is_some(),"level":level}));
+    }).map_err(|error|error.to_string())?;
+    receive.await.map_err(|error|error.to_string())
+}
+
 #[derive(Default)]
 struct Engine {
     child: Mutex<Option<Child>>,
@@ -55,6 +85,7 @@ fn hide_surface(app: &tauri::AppHandle, label: &'static str) {
         };
         if visible { return; }
         if let Some(window)=handle.get_webview_window(label) {
+            memory_mode(&window,true);
             if let Ok(hwnd)=window.hwnd() {
                 #[link(name="user32")]
                 extern "system" { fn ShowWindow(hwnd:isize,command:i32)->i32; }
@@ -67,8 +98,18 @@ fn hide_surface(app: &tauri::AppHandle, label: &'static str) {
 }
 
 fn clear_popups(app:&tauri::AppHandle, engine:&Engine) {
-    engine.popups.lock().unwrap().clear();
-    for label in ["candidate","notice-popup"] { hide_surface(app,label); }
+    let generation=engine.generation.load(Ordering::SeqCst);
+    for label in ["candidate","notice-popup"] {
+        let hidden={
+            let mut frames=engine.popups.lock().unwrap();
+            let revision=frames.get(label).filter(|frame|frame["generation"].as_u64()==Some(generation))
+                .and_then(|frame|frame["revision"].as_u64()).unwrap_or(0)+1;
+            let hidden=json!({"visible":false,"revision":revision,"generation":generation});
+            frames.insert(label,hidden.clone());hidden
+        };
+        hide_surface(app,label);
+        let _=app.emit_to(label,&format!("engine-{label}"),hidden);
+    }
 }
 
 impl Engine {
@@ -147,16 +188,23 @@ impl Engine {
                     }
                     if event == "selector" {
                         let frame = message["data"].clone();
+                        if frame["visible"]==true {if let Some(window)=app.get_webview_window("selector"){memory_mode(&window,false);}}
                         *engine.selector.lock().unwrap() = frame.clone();
                         if frame["visible"] != true { hide_selector(&app); }
                         let _ = app.emit("engine-selector", frame);
                     }
                     let popup_label=match event { "candidate"=>Some("candidate"), "notice-popup"=>Some("notice-popup"), _=>None };
                     if let Some(label)=popup_label {
-                        let frame=message["data"].clone();
-                        engine.popups.lock().unwrap().insert(label,frame.clone());
+                        let mut frame=message["data"].clone();
+                        frame["generation"]=json!(generation);
+                        {
+                            let mut frames=engine.popups.lock().unwrap();
+                            if engine.generation.load(Ordering::SeqCst)!=generation {break;}
+                            frames.insert(label,frame.clone());
+                        }
                         if frame["visible"]!=true {hide_surface(&app,label);}
-                        let _=app.emit_to(label,"engine-popup",frame.clone());
+                        else if let Some(window)=app.get_webview_window(label) {memory_mode(&window,false);}
+                        let _=app.emit_to(label,&format!("engine-{label}"),frame.clone());
                         if label=="notice-popup" && frame["visible"]==true {
                             // Expire natively even if the engine or WebView is busy.
                             // Compare the complete frame so a replaced notice survives
@@ -166,7 +214,7 @@ impl Engine {
                             let generation=engine.generation.load(Ordering::SeqCst);
                             let duration=frame["duration"].as_u64().unwrap_or(4000).clamp(500,10000);
                             tauri::async_runtime::spawn(async move {
-                                tokio::time::sleep(Duration::from_millis(duration)).await;
+                                tokio::time::sleep(Duration::from_millis(duration+3500)).await;
                                 let expired={
                                     let mut frames=shared.popups.lock().unwrap();
                                     if shared.generation.load(Ordering::SeqCst)!=generation || frames.get(label)!=Some(&frame) {None}
@@ -179,15 +227,15 @@ impl Engine {
                                 };
                                 if let Some(hidden)=expired {
                                     hide_surface(&handle,label);
-                                    let _=handle.emit_to(label,"engine-popup",hidden);
+                                    let _=handle.emit_to(label,&format!("engine-{label}"),hidden);
                                 }
                             });
                         }
                     }
                     if event=="tray" { update_tray(&app,message["data"].clone()); }
-                    if event=="hide-main" { if let Some(window)=app.get_webview_window("main"){let _=window.hide();} }
+                    if event=="hide-main" { if let Some(window)=app.get_webview_window("main"){let _=window.hide();memory_mode(&window,true);} }
                     if event == "navigate" {
-                        if let Some(window) = app.get_webview_window("main") { let _ = window.show(); let _ = window.set_focus(); }
+                        if let Some(window) = app.get_webview_window("main") { memory_mode(&window,false);let _ = window.show(); let _ = window.set_focus(); }
                     }
                     if ["status", "state", "navigate", "notice", "confirm-quit"].contains(&event) { let _ = app.emit(&format!("engine-{event}"), message.get("data").unwrap_or(&Value::Null)); }
                 }
@@ -237,9 +285,11 @@ impl Engine {
 
 #[tauri::command]
 async fn engine_command(engine: tauri::State<'_, Arc<Engine>>, action: String, payload: Option<Value>) -> Result<Value, String> {
-    if !["get_state", "set_enabled", "set_feature", "set_shortcut", "save_slots", "save_dictionary", "set_general", "reset_defaults", "check_update", "selector_present", "selector_pick", "selector_dismiss", "diagnostic_selector", "candidate_pick", "tray_action", "diagnostic_popup"].contains(&action.as_str()) { return Err("지원하지 않는 요청입니다.".into()); }
+    if !["get_state", "convert_russian", "set_enabled", "set_feature", "set_shortcut", "save_slots", "save_dictionary", "set_general", "reset_defaults", "check_update", "selector_present", "selector_pick", "selector_dismiss", "diagnostic_selector", "candidate_pick", "tray_action", "diagnostic_popup"].contains(&action.as_str()) { return Err("지원하지 않는 요청입니다.".into()); }
     if action.starts_with("diagnostic_") && !std::env::args().any(|arg| arg=="--diagnostic") { return Err("Diagnostic mode required".into()); }
-    engine.inner().request(&action, payload.unwrap_or(json!({}))).await
+    let mut result=engine.inner().request(&action, payload.unwrap_or(json!({}))).await?;
+    if action=="check_update" && !can_install_update() {result["installable"]=json!(false);}
+    Ok(result)
 }
 
 #[tauri::command]
@@ -283,8 +333,8 @@ async fn selector_present(app: tauri::AppHandle, engine: tauri::State<'_, Arc<En
     let (done,shown)=oneshot::channel();
     let shared=Arc::clone(engine.inner());
     app.run_on_main_thread(move || { unsafe {
-        let current=shared.selector.lock().unwrap();
-        if current["visible"]!=true || current["revision"].as_u64()!=Some(revision) { let _=done.send(true);return; }
+        let applicable={let current=shared.selector.lock().unwrap();current["visible"]==true && current["revision"].as_u64()==Some(revision)};
+        if !applicable { let _=done.send(true);return; }
         let extended=GetWindowLongPtrW(hwnd,-20);
         SetWindowLongPtrW(hwnd,-20,extended|0x08000000|0x00000080); // NOACTIVATE | TOOLWINDOW
         let result=SetWindowPos(hwnd,-1,x,y,(width*scale).round() as i32,(height*scale).round() as i32,0x0010|0x0020|0x0040); // NOACTIVATE | FRAMECHANGED | SHOWWINDOW
@@ -308,14 +358,14 @@ fn popup_snapshot(window:tauri::WebviewWindow,engine:tauri::State<'_,Arc<Engine>
 }
 
 #[tauri::command]
-async fn popup_present(window:tauri::WebviewWindow,app:tauri::AppHandle,engine:tauri::State<'_,Arc<Engine>>,revision:u64) -> Result<(),String> {
+async fn popup_present(window:tauri::WebviewWindow,app:tauri::AppHandle,engine:tauri::State<'_,Arc<Engine>>,revision:u64,generation:u64) -> Result<(),String> {
     let label=match window.label() {
         "candidate"=>"candidate",
         "notice-popup"=>"notice-popup",
         _=>return Err("Invalid popup window".into()),
     };
     let Some(frame)=engine.popups.lock().unwrap().get(label).cloned() else {return Ok(());};
-    if frame["visible"]!=true || frame["revision"].as_u64()!=Some(revision) {return Ok(());}
+    if frame["visible"]!=true || frame["revision"].as_u64()!=Some(revision) || frame["generation"].as_u64()!=Some(generation) {return Ok(());}
     let cursor=window.cursor_position().map_err(|e|e.to_string())?;
     let point_x=frame["x"].as_i64().and_then(|v|i32::try_from(v).ok()).unwrap_or(cursor.x as i32);
     let point_y=frame["y"].as_i64().and_then(|v|i32::try_from(v).ok()).unwrap_or(cursor.y as i32);
@@ -329,7 +379,7 @@ async fn popup_present(window:tauri::WebviewWindow,app:tauri::AppHandle,engine:t
     let area=monitor.work_area();
     let scale=monitor.scale_factor();
     let count=frame["values"].as_array().map_or(0,|values|values.len()).min(6);
-    let (logical_width,logical_height)=if label=="candidate" {(350,92+count*38)}
+    let (logical_width,logical_height)=if label=="candidate" {(350,100+count*38)}
         else if frame["placement"]=="corner" {(372,118)} else {(300,60)};
     let scale_ratio=scale/window.scale_factor().unwrap_or(scale);
     let (frame_width,frame_height)=match (window.outer_size(),window.inner_size()) {
@@ -356,9 +406,11 @@ async fn popup_present(window:tauri::WebviewWindow,app:tauri::AppHandle,engine:t
     let shared=Arc::clone(engine.inner());
     let (done,shown)=oneshot::channel();
     app.run_on_main_thread(move || {
-        let current=shared.popups.lock().unwrap();
-        let Some(frame)=current.get(label) else {let _=done.send(false);return;};
-        if frame["visible"]!=true || frame["revision"].as_u64()!=Some(revision) {let _=done.send(false);return;}
+        // Win32 window operations can dispatch messages synchronously. Release
+        // the frame mutex before them so re-entrant popup IPC cannot deadlock.
+        let frame={shared.popups.lock().unwrap().get(label).cloned()};
+        let Some(frame)=frame else {let _=done.send(false);return;};
+        if frame["visible"]!=true || frame["revision"].as_u64()!=Some(revision) || frame["generation"].as_u64()!=Some(generation) {let _=done.send(false);return;}
         #[link(name="user32")]
         extern "system" {
             fn GetForegroundWindow()->isize;
@@ -379,8 +431,13 @@ async fn popup_present(window:tauri::WebviewWindow,app:tauri::AppHandle,engine:t
             let _=done.send(SetWindowPos(hwnd,-1,x,y,width,height,0x0010|0x0020|0x0040)!=0);
         }
     }).map_err(|e|e.to_string())?;
-    if shown.await.unwrap_or(false) && label=="candidate" {
+    let shown=shown.await.unwrap_or(false);
+    if !shown {return Err("Popup display deferred".into());}
+    if label=="candidate" && engine.generation.load(Ordering::SeqCst)==generation {
         engine.inner().request("candidate_ack",json!({"revision":revision})).await?;
+    }
+    if label=="notice-popup" && engine.generation.load(Ordering::SeqCst)==generation {
+        engine.inner().request("notice_ack",json!({"revision":revision})).await?;
     }
     Ok(())
 }
@@ -421,7 +478,9 @@ fn update_tray(app:&tauri::AppHandle,frame:Value) {
 fn ui_ready(app: tauri::AppHandle, show: Option<bool>) {
     if let Some(splash) = app.get_webview_window("splash") { let _ = splash.close(); }
     if show.unwrap_or(true) && !std::env::args().any(|arg| arg == "--background") {
-        if let Some(window) = app.get_webview_window("main") { let _ = window.show(); let _ = window.set_focus(); }
+        if let Some(window) = app.get_webview_window("main") { memory_mode(&window,false);let _ = window.show(); let _ = window.set_focus(); }
+    } else if let Some(window)=app.get_webview_window("main") {
+        memory_mode(&window,true);
     }
 }
 
@@ -431,7 +490,7 @@ fn window_action(app: tauri::AppHandle, action: String) -> Result<(), String> {
     match action.as_str() {
         "minimize" => window.minimize(),
         "maximize" => if window.is_maximized().unwrap_or(false) { window.unmaximize() } else { window.maximize() },
-        "close" => window.hide(),
+        "close" => {memory_mode(&window,true);window.hide()},
         _ => return Err("Unknown window action".into()),
     }.map_err(|e| e.to_string())
 }
@@ -442,8 +501,7 @@ fn restart_engine(app: tauri::AppHandle, engine: tauri::State<'_, Arc<Engine>>) 
 #[tauri::command]
 async fn install_update(app:tauri::AppHandle,engine:tauri::State<'_,Arc<Engine>>) -> Result<(),String> {
     if std::env::args().any(|arg|arg=="--diagnostic") {return Err("Diagnostic installation is disabled".into());}
-    let executable=std::env::current_exe().map_err(|e|e.to_string())?;
-    if executable.file_name().and_then(|s|s.to_str())!=Some("lexift-desktop.exe") {
+    if !can_install_update() {
         return Err("자동 업데이트는 설치기로 설치한 Lexift에서 사용할 수 있습니다.".into());
     }
     if engine.updating.compare_exchange(false,true,Ordering::SeqCst,Ordering::SeqCst).is_err() {return Err("Update already running".into());}
@@ -460,10 +518,15 @@ async fn install_update(app:tauri::AppHandle,engine:tauri::State<'_,Arc<Engine>>
     outcome
 }
 
+fn can_install_update() -> bool {
+    !std::env::args().any(|arg|arg=="--diagnostic") && std::env::current_exe().ok()
+        .and_then(|path|path.file_name().map(|name|name=="lexift-desktop.exe"))==Some(true)
+}
+
 #[tauri::command]
 fn open_external(destination: String) -> Result<(), String> {
     let url = match destination.as_str() {
-        "github" => "https://github.com/luttechan/Lexift", "manual" => "https://luttechan.github.io/lexift/guide/1.1.0/ko.html",
+        "github" => "https://github.com/luttechan/Lexift", "manual" => "https://luttechan.github.io/lexift/guide/1.4.0/ko.html",
         "website" => "https://luttechan.github.io/lexift/", "releases" => "https://github.com/luttechan/Lexift/releases/latest",
         "paypal" => "https://www.paypal.com/ncp/payment/XKVWYK7U2EAB4", _ => return Err("허용되지 않은 주소입니다.".into()) };
     #[link(name="shell32")]
@@ -497,7 +560,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| { if let Some(window) = app.get_webview_window("main") { let _ = window.show(); let _ = window.set_focus(); } }))
         .manage(engine)
-        .invoke_handler(tauri::generate_handler![engine_command, install_update, ui_ready, window_action, restart_engine, open_external, quit_app, selector_snapshot, selector_present, popup_snapshot, popup_present])
+        .invoke_handler(tauri::generate_handler![engine_command, install_update, ui_ready, window_action, restart_engine, open_external, quit_app, selector_snapshot, selector_present, popup_snapshot, popup_present, memory_snapshot])
         .setup(move |app| {
             use tauri::tray::{MouseButton,TrayIconBuilder,TrayIconEvent};
             let mut tray=TrayIconBuilder::with_id("lexift").tooltip("Lexift").show_menu_on_left_click(false)
@@ -509,12 +572,23 @@ fn main() {
                 });
             if let Some(icon)=app.default_window_icon() {tray=tray.icon(icon.clone());}
             tray.build(app)?;
+            for label in ["selector","candidate","notice-popup"] {
+                if let Some(window)=app.get_webview_window(label) {memory_mode(&window,true);}
+            }
             update_tray(app.handle(),json!({"items":{"main":"Lexift","quit":"종료"}}));
             if std::env::args().any(|arg| arg == "--background") { if let Some(splash) = app.get_webview_window("splash") { let _ = splash.hide(); } }
             if let Err(error) = runtime_engine.start(app.handle().clone()) { *runtime_engine.error.lock().unwrap() = Some(error.clone()); let _ = app.emit("engine-error", error); }
             Ok(())
         })
-        .on_window_event(|window, event| { if window.label() == "main" { if let tauri::WindowEvent::CloseRequested { api, .. } = event { api.prevent_close(); let _ = window.hide(); } } })
+        .on_window_event(|window, event| { if window.label() == "main" {
+            if let Some(webview)=window.app_handle().get_webview_window("main") {
+                match event {
+                    tauri::WindowEvent::Focused(focused)=>memory_mode(&webview,!focused),
+                    tauri::WindowEvent::CloseRequested { api, .. }=>{api.prevent_close();memory_mode(&webview,true);let _=window.hide();},
+                    _=>{},
+                }
+            }
+        } })
         .build(context).expect("Could not initialize Lexift desktop")
         .run(|app, event| { if let tauri::RunEvent::Exit = event { let engine = app.state::<Arc<Engine>>(); engine.quitting.store(true, Ordering::SeqCst); engine.stop(); } });
 }

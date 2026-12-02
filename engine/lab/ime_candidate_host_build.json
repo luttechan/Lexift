@@ -1,5 +1,5 @@
 {
-  "cpu": "baseline",
-  "binary_sha256": "6dd433d7a6a5d4770f61adc31207077250a53b73999ee78f4cb8b2d3bb6deaf1",
-  "target": "x86_64-windows-gnu"
+  "binary_sha256": "969d26b1de35f6311053938e775596d6a28d24836bf089eb7ff41e93e4282037",
+  "target": "x86_64-windows-gnu",
+  "cpu": "baseline"
 }

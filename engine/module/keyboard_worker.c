@@ -9,12 +9,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef LEXIFT_KEYBOARD_TEST
 #include "native_hooks.c"
+#endif
 
 static SOCKET channel=INVALID_SOCKET;
-static const char *cap_event[4]={0};
+static const char *cap_event[5]={0};
 static BOOL nav_running=FALSE;
-static const char *names[]={"hotkey","ime","chinese","traditional"};
+static const char *names[]={"hotkey","ime","chinese","traditional","russian"};
 
 static BOOL transmit(const char *value) {
     size_t size=strlen(value),sent=0;
@@ -72,17 +74,21 @@ static BOOL emit_command(const char *event,int tone) {
     else snprintf(value,sizeof value,"{\"event\":\"%s\",\"hwnd\":%llu}\n",event,(unsigned long long)(ULONG_PTR)input_target());
     return transmit(value);
 }
+static const char *caps_command_event(WPARAM code) {
+    const unsigned slot=code==9?4:(unsigned)code;
+    return slot<5 && (code<4 || code==9)?cap_event[slot]:NULL;
+}
 static void stop_caps(void) {
-    ks_stop(0);for(int i=0;i<4;i++) {UnregisterHotKey(NULL,100+i);cap_event[i]=NULL;}
+    ks_stop(0);for(int i=0;i<5;i++) {UnregisterHotKey(NULL,100+i);cap_event[i]=NULL;}
 }
 static DWORD configure(const char *json) {
-    stop_caps();DWORD vk[4]={0},count=0,cycle=0,modifiers[4]={0},all_keys[4]={0};BOOL present[4]={0};
-    const char *enabled[]={"selector","ime","chinese","traditional"};
-    const char *mode_keys[]={"mode","ime_mode","chinese_mode","traditional_mode"};
-    const char *key_keys[]={"key","ime_key","chinese_key","traditional_key"};
-    const char *defaults[]={"Q","A","C","T"};
+    stop_caps();DWORD vk[5]={0},count=0,cycle=0,modifiers[5]={0},all_keys[5]={0};BOOL present[5]={0};
+    const char *enabled[]={"selector","ime","chinese","traditional","russian"};
+    const char *mode_keys[]={"mode","ime_mode","chinese_mode","traditional_mode","russian_mode"};
+    const char *key_keys[]={"key","ime_key","chinese_key","traditional_key","russian_key"};
+    const char *defaults[]={"Q","J","C","T","R"};
     BOOL tones=flag(json,"tones",FALSE);
-    for(int i=0;i<4;i++) {
+    for(int i=0;i<5;i++) {
         if(!flag(json,enabled[i],i==0))continue;
         char mode[40],key[20];
         if(!text(json,mode_keys[i],mode,sizeof mode,"caps")||!text(json,key_keys[i],key,sizeof key,defaults[i]))return ERROR_INVALID_DATA;
@@ -98,12 +104,12 @@ static DWORD configure(const char *json) {
         present[i]=TRUE;modifiers[i]=mod;all_keys[i]=value;
         if(!mod) {cap_event[count]=names[i];vk[count++]=value;if(i==3)cycle=value;}
     }
-    for(int i=0;i<4;i++)if(present[i] && modifiers[i]) {
+    for(int i=0;i<5;i++)if(present[i] && modifiers[i]) {
         if(!RegisterHotKey(NULL,100+i,modifiers[i]|MOD_NOREPEAT,all_keys[i])) {DWORD error=GetLastError();stop_caps();return error;}
     }
     if(count || tones) {
         if(!ks_start(0,GetCurrentThreadId(),vk[0])) {DWORD error=GetLastError();stop_caps();return error;}
-        ks_set_secondary(vk[1]);ks_set_tertiary(vk[2]);ks_set_quaternary(vk[3]);ks_set_cycle_key(cycle);ks_set_tones(tones);
+        ks_set_secondary(vk[1]);ks_set_tertiary(vk[2]);ks_set_quaternary(vk[3]);ks_set_fifth(vk[4]);ks_set_cycle_key(cycle);ks_set_tones(tones);
         ks_set_ime_guard_key(present[1] && !modifiers[1] ? all_keys[1] : 0);
     }
     return 0;
@@ -165,11 +171,11 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE previous,PWSTR args,int show) {
         } else if(signaled==WAIT_FAILED)break;
         while(running && PeekMessageW(&message,NULL,0,0,PM_REMOVE)) {
             if(message.message==WM_QUIT) {running=FALSE;break;}
-            if(message.message==WM_HOTKEY && message.wParam>=100 && message.wParam<104)running=emit_command(names[message.wParam-100],-1);
+            if(message.message==WM_HOTKEY && message.wParam>=100 && message.wParam<105)running=emit_command(names[message.wParam-100],-1);
             else if(message.message==KS_COMMAND) {
                 if(message.wParam>=13) {char json[100];snprintf(json,sizeof json,"{\"event\":\"navigation\",\"key\":%llu}\n",(unsigned long long)message.wParam);running=transmit(json);}
                 else if(message.wParam>=4 && message.wParam<=8)running=emit_command("tone",(int)message.wParam-4);
-                else if(message.wParam<4 && cap_event[message.wParam])running=emit_command(cap_event[message.wParam],-1);
+                else {const char *event=caps_command_event(message.wParam);if(event)running=emit_command(event,-1);}
             } else {TranslateMessage(&message);DispatchMessageW(&message);}
         }
     }

@@ -33,7 +33,7 @@ struct KsEditableText : IUnknown {
     virtual HRESULT STDMETHODCALLTYPE replaceText(LONG,LONG,BSTR*)=0;
     virtual HRESULT STDMETHODCALLTYPE setAttributes(LONG,LONG,BSTR*)=0;
 };
-// Only the prefix through get_states is used; method order follows Accessible2.idl.
+// Prefix through windowHandle; method order follows the Linux Foundation IDL.
 struct KsAccessible2 : IAccessible {
     virtual HRESULT STDMETHODCALLTYPE get_nRelations(LONG*)=0;
     virtual HRESULT STDMETHODCALLTYPE get_relation(LONG,IUnknown**)=0;
@@ -43,6 +43,13 @@ struct KsAccessible2 : IAccessible {
     virtual HRESULT STDMETHODCALLTYPE scrollToPoint(int,LONG,LONG)=0;
     virtual HRESULT STDMETHODCALLTYPE get_groupPosition(LONG*,LONG*,LONG*)=0;
     virtual HRESULT STDMETHODCALLTYPE get_states(LONG*)=0;
+    virtual HRESULT STDMETHODCALLTYPE get_extendedRole(BSTR*)=0;
+    virtual HRESULT STDMETHODCALLTYPE get_localizedExtendedRole(BSTR*)=0;
+    virtual HRESULT STDMETHODCALLTYPE get_nExtendedStates(LONG*)=0;
+    virtual HRESULT STDMETHODCALLTYPE get_extendedStates(LONG,BSTR**,LONG*)=0;
+    virtual HRESULT STDMETHODCALLTYPE get_localizedExtendedStates(LONG,BSTR**,LONG*)=0;
+    virtual HRESULT STDMETHODCALLTYPE get_uniqueID(LONG*)=0;
+    virtual HRESULT STDMETHODCALLTYPE get_windowHandle(HWND*)=0;
 };
 static const IID ksAccessible2IID={0xe89f726e,0xc4f4,0x4c19,{0xbb,0x19,0xb6,0x47,0xd7,0xfa,0x84,0x78}};
 static const IID ksTextIID={0x24fd2ffb,0x3aad,0x4a08,{0x83,0x35,0xa3,0xad,0x89,0xc0,0xfb,0x4b}};
@@ -62,6 +69,9 @@ struct Ia2Snapshot {
     KsAccessibleText* text=nullptr;
     KsEditableText* editable=nullptr;
     IUnknown* identity=nullptr;
+    LONG uniqueID=0;
+    HWND providerWindow=nullptr;
+    bool stableIdentity=false,stale=false;
     LONG start=0,end=0,length=0;
     std::wstring token,before,after;
     RECT caret={};
@@ -146,7 +156,11 @@ static bool readIa2Object(IAccessible* object,Ia2Snapshot& result) {
     if(!valid || result.blocked)return false;
     KsAccessible2* core=nullptr;
     if(SUCCEEDED(ia2Query(object,ksAccessible2IID,(void**)&core)) && core) {
-        LONG flags=0;HRESULT hr=core->get_states(&flags);core->Release();
+        LONG flags=0;HRESULT hr=core->get_states(&flags);
+        if(hr==S_OK && (flags&(0x4|0x4000))) {result.stale=true;core->Release();return false;}
+        result.stableIdentity=core->get_uniqueID(&result.uniqueID)==S_OK &&
+            core->get_windowHandle(&result.providerWindow)==S_OK && result.providerWindow;
+        core->Release();
         if(hr==S_OK)textRole=(flags&0x8)!=0; // IA2_STATE_EDITABLE, including contenteditable.
     }
     if(!textRole)return false;
@@ -196,13 +210,22 @@ static bool readIa2Object(IAccessible* object,Ia2Snapshot& result) {
     }
     return true;
 }
+static bool sameIa2Identity(const Ia2Snapshot& a,const Ia2Snapshot& b) {
+    if(a.stableIdentity && b.stableIdentity)
+        return a.providerWindow==b.providerWindow && a.uniqueID==b.uniqueID;
+    return a.identity && a.identity==b.identity;
+}
+static std::wstring ia2IdentityKey(const Ia2Snapshot& snapshot) {
+    return snapshot.stableIdentity?L"u:"+std::to_wstring((ULONG_PTR)snapshot.providerWindow)+L":"+std::to_wstring(snapshot.uniqueID):
+        L"p:"+std::to_wstring((ULONG_PTR)snapshot.identity);
+}
 static bool sameIa2(const Ia2Snapshot& a,const Ia2Snapshot& b) {
-    return a.identity && a.identity==b.identity && a.start==b.start && a.end==b.end &&
+    return sameIa2Identity(a,b) && a.start==b.start && a.end==b.end &&
         a.length==b.length && a.token==b.token && a.before==b.before && a.after==b.after;
 }
 static bool sameIa2AfterCommitSpace(const Ia2Snapshot& a,const Ia2Snapshot& b) {
     auto before=a.before+L" ";if(before.size()>256)before.erase(0,before.size()-256);
-    return a.identity && a.identity==b.identity && a.start==b.start && b.end==a.end+1 && b.length==a.length+1 &&
+    return sameIa2Identity(a,b) && a.start==b.start && b.end==a.end+1 && b.length==a.length+1 &&
         b.token==a.token+L" " && b.before==before && a.after==b.after;
 }
 static bool restrictIa2(Ia2Snapshot& snapshot,const std::wstring& prefix) {

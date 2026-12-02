@@ -18,12 +18,13 @@ shutil.copy2(exe, output / 'Lexift.exe')
 shutil.copytree(engine, output / 'engine')
 shutil.copy2(root / 'LICENSE', output / 'LICENSE.txt')
 (output / 'README.txt').write_text(
-    'Lexift Desktop - React + Tauri 개발본\n\n'
+    'Lexift 1.4.0\n\n'
     '기존 Lexift를 트레이에서 종료한 뒤 Lexift.exe를 실행하세요.\n'
     'engine 폴더를 함께 유지하세요. 기존 설정과 사전을 사용합니다.\n'
     'Windows 10/11 x64, Microsoft Edge WebView2 Runtime 필요.\n'
-    '메인 UI 이전본이며 후보창과 입력 엔진은 기존 구현을 유지합니다.\n'
-    'Lexift 1.2.2 로컬 개발본입니다.\n', encoding='utf-8')
+    'Caps + J: 한일 변환\n'
+    'Caps + R: 한러 변환 → 영러 변환 → 끄기\n'
+    '설정과 후보창은 React + Tauri, 입력 엔진은 별도 프로세스로 실행됩니다.\n', encoding='utf-8')
 licenses = output / 'licenses'
 licenses.mkdir()
 for pattern in ('*-OFL.txt', '*-LICENSE.txt'):
@@ -39,7 +40,7 @@ for name in ('react','react-dom','lucide-react','@tauri-apps/api'):
     folder = root / 'node_modules' / name
     for path in folder.glob('LICENSE*'):
         if path.is_file():shutil.copy2(path, licenses / (name.replace('/','-').replace('@','') + '-' + path.name))
-manifest = {'application':'Lexift Desktop development build','platform':'Windows x64',
+manifest = {'application':'Lexift 1.4.0','platform':'Windows x64',
             'files':{str(path.relative_to(output)).replace('\\','/'):hashlib.sha256(path.read_bytes()).hexdigest()
                      for path in sorted(output.rglob('*')) if path.is_file()}}
 (output / 'manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding='utf-8')

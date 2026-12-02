@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { ArrowRightLeft, Bell, CaseUpper } from 'lucide-react';
 import { host, native, preview } from './bridge';
@@ -6,6 +6,8 @@ import { host, native, preview } from './bridge';
 type PopupFrame = {
   visible: boolean;
   revision: number;
+  generation?: number;
+  nativeVisible?: boolean;
   source?: string;
   values?: string[];
   readings?: string[];
@@ -25,24 +27,50 @@ const noticeSample: PopupFrame = {
 };
 
 export function Popup({candidate}:{candidate:boolean}) {
-  const [frame,setFrame]=useState<PopupFrame|null>(preview?(candidate?sample:noticeSample):null);
+  const [presentation,setPresentation]=useState<{frame:PopupFrame|null;request:number}>({frame:preview?(candidate?sample:noticeSample):null,request:0});
+  const frame=presentation.frame;
+  const setFrame=(incoming:PopupFrame,repeated=true)=>setPresentation(current=>{
+    const previous=current.frame;
+    const previousGeneration=previous?.generation??0;
+    const incomingGeneration=incoming.generation??0;
+    if(previous&&(incomingGeneration<previousGeneration||(incomingGeneration===previousGeneration&&previous.revision>incoming.revision)))return current;
+    if(!repeated&&previous&&incomingGeneration===previousGeneration&&previous.revision===incoming.revision&&previous.visible===incoming.visible&&(!incoming.visible||incoming.nativeVisible!==false))return current;
+    // Equal revisions are deliberate display retries, not duplicate renders.
+    return {frame:incoming,request:current.request+1};
+  });
   const selected=useRef<HTMLButtonElement>(null);
-  useEffect(()=>{
+  useLayoutEffect(()=>{
     let disposed=false;
     let cleanup:(()=>void)|undefined;
+    let recoveryPending=false;
+    // A missed event or an OS-hidden tool window must not leave either popup
+    // permanently detached from the host's current state. No text/IME query is
+    // performed here; the host returns its cached frame and native visibility.
+    const recovery=native?setInterval(()=>{
+      if(recoveryPending)return;
+      recoveryPending=true;
+      void host('popup_snapshot').then(snapshot=>{if(!disposed)setFrame(snapshot as PopupFrame,false)}).catch(()=>{}).finally(()=>{recoveryPending=false});
+    },500):undefined;
     if(native)void(async()=>{
-      const unlisten=await listen<PopupFrame>('engine-popup',event=>{if(!disposed)setFrame(current=>current && current.revision>event.payload.revision?current:event.payload)});
+      const unlisten=await listen<PopupFrame>(candidate?'engine-candidate':'engine-notice-popup',event=>{if(!disposed)setFrame(event.payload)});
       if(disposed){unlisten();return;}
       cleanup=unlisten;
       const snapshot=await host('popup_snapshot') as PopupFrame;
-      if(!disposed)setFrame(current=>current && current.revision>(snapshot.revision||0)?current:snapshot);
+      if(!disposed)setFrame(snapshot);
     })().catch(()=>{});
-    return()=>{disposed=true;cleanup?.()};
+    return()=>{disposed=true;cleanup?.();if(recovery)clearInterval(recovery)};
   },[]);
 
   useLayoutEffect(()=>{
-    if(frame?.visible&&native)void host('popup_present',{revision:frame.revision}).catch(()=>{});
-  },[frame?.visible,frame?.revision]);
+    let cancelled=false;
+    let timer:ReturnType<typeof setTimeout>|undefined;
+    const present=async(attempt=0)=>{
+      try {await host('popup_present',{revision:frame!.revision,generation:frame!.generation??0})}
+      catch {if(!cancelled&&attempt<2)timer=setTimeout(()=>void present(attempt+1),100)}
+    };
+    if(frame?.visible&&native)void present();
+    return()=>{cancelled=true;if(timer)clearTimeout(timer)};
+  },[presentation.request]);
   useLayoutEffect(()=>{selected.current?.scrollIntoView({block:'nearest'})},[frame?.row,frame?.revision]);
 
   if(!frame?.visible)return null;
@@ -56,7 +84,7 @@ export function Popup({candidate}:{candidate:boolean}) {
 
   return <section className="candidate-popup" aria-label="Lexift">
     <header>
-      <span className="candidate-brand"><img src="/lexift-icon.svg" width="18" height="18" alt="Lexift"/></span>
+      <span className="candidate-brand"><img src="/lexift-mark.svg" width="18" height="18" alt="Lexift"/></span>
       <div className="candidate-reading" title={frame.source}>{frame.source} <span>→</span> {frame.readings?.[frame.row??0]}</div>
     </header>
     <div className="candidate-list" role="listbox">
@@ -72,7 +100,7 @@ export function Popup({candidate}:{candidate:boolean}) {
           if(native)void host('engine_command',{action:'candidate_pick',payload:{row:index,revision:frame.revision}}).catch(()=>{});
           else setFrame({...frame,row:index});
         }}>
-        <kbd>{index===9?'0':index+1}</kbd><span>{value}</span>
+        {index<10?<kbd>{index===9?'0':index+1}</kbd>:<span className="candidate-key-spacer" aria-hidden="true"/>}<span>{value}</span>
       </button>)}
     </div>
     <footer>{frame.hint}</footer>

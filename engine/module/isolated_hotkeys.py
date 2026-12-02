@@ -164,6 +164,8 @@ class HookService:
                     caps.on_chinese(int(message['hwnd']))
                 elif connection is self.connection and message.get('event') == 'traditional' and caps and caps.on_traditional:
                     caps.on_traditional(int(message['hwnd']))
+                elif connection is self.connection and message.get('event') == 'russian' and caps and caps.on_russian:
+                    caps.on_russian(int(message['hwnd']))
                 elif connection is self.connection and message.get('event') == 'tone' and caps and caps.on_tone:
                     caps.on_tone(int(message['hwnd']),int(message['tone']))
                 elif connection is self.connection and message.get('event') == 'navigation' and navigation:
@@ -262,16 +264,18 @@ def service():
 
 
 class CapsQHook:
-    def __init__(self, on_hotkey, binding=None, on_ime=None, ime_binding=None, on_chinese=None, chinese_binding=None,on_traditional=None,traditional_binding=None,on_tone=None):
+    def __init__(self, on_hotkey, binding=None, on_ime=None, ime_binding=None, on_chinese=None, chinese_binding=None,on_traditional=None,traditional_binding=None,on_tone=None,on_russian=None,russian_binding=None):
         from hotkeys_windows import HotkeyBinding
         self.on_hotkey = on_hotkey
         self.on_ime = on_ime
         self.on_chinese = on_chinese
         self.chinese_binding = chinese_binding or HotkeyBinding('caps', 'C')
+        self.on_russian=on_russian
+        self.russian_binding=russian_binding or HotkeyBinding("caps","R")
         self.on_traditional=on_traditional
         self.on_tone=on_tone
         self.traditional_binding=traditional_binding or HotkeyBinding('caps','T')
-        self.ime_binding = ime_binding or HotkeyBinding('caps', 'A')
+        self.ime_binding = ime_binding or HotkeyBinding('caps', 'J')
         self.binding = binding or HotkeyBinding()
         self.thread = None
 
@@ -286,6 +290,8 @@ class CapsQHook:
             extra.update(chinese=True, chinese_mode=self.chinese_binding.mode, chinese_key=self.chinese_binding.key)
         if self.on_traditional:
             extra.update(traditional=True,traditional_mode=self.traditional_binding.mode,traditional_key=self.traditional_binding.key)
+        if self.on_russian:
+            extra.update(russian=True,russian_mode=self.russian_binding.mode,russian_key=self.russian_binding.key)
         if self.on_tone:extra['tones']=True
         worker.command('caps-start', mode=self.binding.mode, key=self.binding.key, **extra)
         self.thread = worker.reader
@@ -387,6 +393,9 @@ def run_worker(port, token):
                         if message.get('traditional'):
                             entries.append((HotkeyBinding(message.get('traditional_mode','caps'),message.get('traditional_key','T')),
                                             lambda _:events.put(dict(event='traditional',hwnd=get_target_window()))))
+                        if message.get('russian'):
+                            entries.append((HotkeyBinding(message.get('russian_mode','caps'),message.get('russian_key','R')),
+                                            lambda _:events.put(dict(event='russian',hwnd=get_target_window()))))
                         cycle=(HotkeyBinding(message.get('traditional_mode','caps'),message.get('traditional_key','T'))
                                if message.get('traditional') else None)
                         caps=HotkeyGroup(entries,cycle_binding=cycle,on_tone=(lambda _,tone:events.put(dict(event='tone',hwnd=get_target_window(),tone=tone))) if message.get('tones') else None)

@@ -20,9 +20,9 @@ async function contrast(selector){const value=await page.locator(selector).first
   let parent=element,bg='';while(parent){const color=getComputedStyle(parent).backgroundColor;if(rgb(color)[3]!==0){bg=color;break}parent=parent.parentElement}const a=l(bg),b=l(getComputedStyle(element).color);return (Math.max(a,b)+.05)/(Math.min(a,b)+.05)
 });check(`Readable contrast ${selector}: ${value.toFixed(2)}`,value>=4.5)}
 try{
-  await page.goto(url+'/?preview=1');await page.getByRole('heading',{name:'입력은 그대로.'}).waitFor();await page.evaluate(()=>document.fonts.ready);
+  await page.goto(url+'/?preview=1');await page.getByRole('heading',{name:'홈'}).waitFor();await page.evaluate(()=>document.fonts.ready);
   check('Preview cannot write real settings',await page.getByText('미리보기에서는 실제 설정을 변경하지 않습니다.').isVisible());await capture('home-light');
-  await button('단축키').click();await page.getByLabel('한일 변환 키',{exact:true}).selectOption('Q');check('Conflict blocks apply',await page.locator('.shortcut-editor').nth(1).getByRole('button',{name:'적용'}).isDisabled());
+  await button('단축키').click();check('Japanese default Caps J',await page.getByLabel('한일 변환 키',{exact:true}).inputValue()==='J');await page.getByLabel('한일 변환 키',{exact:true}).selectOption('Q');check('Conflict blocks apply',await page.locator('.shortcut-editor').nth(1).getByRole('button',{name:'적용'}).isDisabled());
   await page.getByLabel('한일 변환 키',{exact:true}).selectOption('F9');await page.locator('.shortcut-editor').nth(1).getByRole('button',{name:'적용'}).click();
   await button('사용자 사전').click();check('Practical dictionary example',await page.locator('.dictionary-example').innerText().then(text=>text.includes('도쿄')&&text.includes('東京')&&!text.includes('스미네')));
   await button('단어 추가').first().click();await page.getByLabel('키워드 1',{exact:true}).fill('도쿄');await page.getByLabel('대치할 텍스트 1',{exact:true}).fill('東京');
@@ -59,16 +59,17 @@ try{
     if(next==='en'){await page.keyboard.press('Escape');check('Language confirmation cancels correctly',await page.getByRole('combobox').inputValue()==='ko');await page.getByRole('combobox').selectOption(next)}
     await page.getByRole('dialog').getByRole('button',{name:catalog[language]['변경'],exact:true}).click();language=next;
     await button(catalog[language]['홈']).waitFor();await button(catalog[language]['홈']).click();
-    check(`Localized heading ${language}`,await page.getByRole('heading',{name:catalog[language]['입력은 그대로.'],exact:true}).isVisible());
+    check(`Localized heading ${language}`,await page.getByRole('heading',{name:catalog[language]['홈'],exact:true}).isVisible());
     if(['en','ja','de'].includes(language))await capture(`home-${language}`);
     await page.setViewportSize({width:860,height:700});check(`No overflow in ${language}`,await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     await button(catalog[language]['단축키']).click();check(`Localized shortcut labels ${language}`,await page.getByRole('heading',{name:catalog[language]['한일 변환'],exact:true}).isVisible());
-    if(language!=='ko')check(`Korean input limitation translated ${language}`,await page.getByText(catalog[language]['발음 변환은 한국어 입력 기준입니다. 다른 키보드 환경에서는 지원하지 않을 수 있습니다.']).isVisible());
+    check(`Russian integrated shortcut ${language}`,await page.getByRole('heading',{name:catalog[language]['러시아어 변환'],exact:true}).isVisible());
+    check(`Russian default Caps R ${language}`,await page.getByLabel(`${catalog[language]['러시아어 변환']} ${catalog[language]['키']}`,{exact:true}).inputValue()==='R');
     await page.setViewportSize({width:1120,height:820});
   }
   await page.setViewportSize({width:390,height:844});await button('홈').click();check('Compact viewport has no overflow',await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));await capture('home-compact');
   await page.setViewportSize({width:680,height:300});await page.goto(url+'/?selector&preview=1');await page.locator('.selector-tile').first().waitFor();await page.locator('.selector-tile').nth(1).click();check('React selector renders and updates selection',await page.locator('.selector-tile').nth(1).getAttribute('aria-pressed')==='true');await capture('selector-dark');await page.emulateMedia({colorScheme:'light'});await capture('selector-light');
-  await page.setViewportSize({width:520,height:350});await page.goto(url+'/?splash&preview=1');await page.evaluate(()=>document.fonts.ready);check('Local handwritten font loads',await page.evaluate(()=>document.fonts.check('36px Allura')));await capture('splash-light');await page.emulateMedia({colorScheme:'dark'});await capture('splash-dark');
+  await page.setViewportSize({width:520,height:350});await page.goto(url+'/?splash&preview=1');await page.evaluate(()=>document.fonts.ready);check('Splash shows the new mark and wordmark',await page.locator('.splash-wordmark').textContent()==='Lexift'&&await page.locator('.splash-mark').evaluate(img=>img.naturalWidth>0));await capture('splash-light');await page.emulateMedia({colorScheme:'dark'});await capture('splash-dark');
   await page.setViewportSize({width:300,height:70});await page.goto(url+'/?notice-popup&preview=1');
   await page.locator('.notice-icon svg').waitFor();
   check('Caps state is still visible with an icon',await page.getByRole('status').getByText('Caps Lock ON').isVisible());
@@ -80,6 +81,11 @@ try{
   }
   await capture('notice-dark');
   await page.setViewportSize({width:1120,height:820});await page.goto(url+'/?preview=1');
-  check('Sidebar version reflects runtime version',await page.locator('.brand-version').textContent()==='v1.2.2');
+  check('Sidebar version reflects runtime version',await page.locator('.brand-version').textContent()==='v1.4.0');
+  check('Version sits above logo without a badge',await page.locator('.sidebar-brand').evaluate(element=>{const version=element.querySelector('.brand-version'),logo=element.querySelector('img'),style=getComputedStyle(version);return style.borderTopWidth==='0px'&&style.backgroundColor==='rgba(0, 0, 0, 0)'&&version.getBoundingClientRect().bottom<=logo.getBoundingClientRect().top}));
+  for(const scheme of ['light','dark']) {
+    await page.emulateMedia({colorScheme:scheme});
+    check(`Russian feature has a colored box ${scheme}`,await page.locator('.feature-card .symbol-4').evaluate(element=>{const style=getComputedStyle(element);return style.backgroundColor!=='rgba(0, 0, 0, 0)'&&parseFloat(style.borderRadius)>0}));
+  }
   check('No frontend exceptions',errors.length===0);await writeFile(join(root,'verification/ui.json'),JSON.stringify({passed:true,checks,errors},null,2));console.log(JSON.stringify({passed:true,checks:checks.length}));
 }finally{await browser.close();server.close()}

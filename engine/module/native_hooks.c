@@ -15,6 +15,7 @@
 #define FIRE_IME 8
 #define FIRE_CHINESE 16
 #define FIRE_TRADITIONAL 32
+#define FIRE_RUSSIAN 64
 
 typedef struct { DWORD trigger, held, used, suppressed, chord; } CapsState;
 typedef struct {
@@ -33,11 +34,14 @@ typedef struct {
     DWORD tertiary_suppressed;
     volatile LONG quaternary;
     DWORD quaternary_suppressed;
+    volatile LONG fifth;
+    DWORD fifth_suppressed;
     volatile LONG cycle_key;
     volatile LONG tones;
     BYTE tone_held[10];
     BYTE held[256];
     BYTE replayed[256];
+    DWORD replay_pending;
 } Hook;
 static Hook hooks[2];
 
@@ -134,6 +138,19 @@ API DWORD ks_caps_cycle_step(CapsState *s,DWORD *second_held,DWORD *third_held,D
     return action;
 }
 
+API DWORD ks_caps_five_step(CapsState *s,DWORD *second_held,DWORD *third_held,DWORD *fourth_held,DWORD *fifth_held,
+                            DWORD vk,BOOL down,DWORD second,DWORD third,DWORD fourth,DWORD fifth,DWORD cycle) {
+    if(fifth && fifth!=s->trigger && fifth!=second && fifth!=third && fifth!=fourth && vk==fifth) {
+        if(*fifth_held) {if(!down)*fifth_held=0;return SWALLOW;}
+        if(down && s->held && !s->used) {
+            *fifth_held=1;
+            if(!s->chord){s->chord=1;return SWALLOW|FIRE_RUSSIAN;}
+            return SWALLOW;
+        }
+    }
+    return ks_caps_cycle_step(s,second_held,third_held,fourth_held,vk,down,second,third,fourth,cycle);
+}
+
 API BOOL ks_inline_key(DWORD vk) {
     return vk == VK_UP || vk == VK_DOWN || vk == VK_RETURN || vk == VK_SPACE || vk == VK_ESCAPE ||
         (vk >= '0' && vk <= '9') || (vk >= VK_NUMPAD0 && vk <= VK_NUMPAD9);
@@ -207,6 +224,30 @@ API DWORD ks_caps_tone_event_step(CapsState *s,BYTE *held,DWORD vk,DWORD scan,BO
     return ks_caps_tone_step(s,held+(keypad?5:0),vk,down,enabled && navigationMode==0);
 }
 
+static BOOL queue_replay(Hook *h,UINT message,WPARAM key,LPARAM flags) {
+    if(!PostThreadMessageW(h->thread_id,message,key,flags))return FALSE;
+    h->replay_pending++;
+    return TRUE;
+}
+
+static void deliver_replay(Hook *h,const MSG *message) {
+    INPUT events[3]={0};UINT count=0;
+    if(message->message==KS_REPLAY) {
+        events[0].type=events[1].type=INPUT_KEYBOARD;
+        events[0].ki.wVk=events[1].ki.wVk=VK_CAPITAL;
+        events[1].ki.dwFlags=KEYEVENTF_KEYUP;count=2;
+    }
+    if(message->wParam) {
+        INPUT *event=&events[count++];event->type=INPUT_KEYBOARD;
+        event->ki.wVk=(WORD)message->wParam;
+        event->ki.wScan=(WORD)(message->lParam&0xffff);
+        event->ki.dwFlags=((message->lParam&0x10000)?KEYEVENTF_EXTENDEDKEY:0)|
+                         ((message->lParam&0x20000)?KEYEVENTF_KEYUP:0);
+    }
+    SendInput(count,events,sizeof(INPUT));
+    if(h->replay_pending)h->replay_pending--;
+}
+
 static LRESULT CALLBACK caps_proc(int code, WPARAM message, LPARAM data) {
     Hook *h = &hooks[0];
     if (code == HC_ACTION && (message == WM_KEYDOWN || message == WM_KEYUP ||
@@ -225,9 +266,11 @@ static LRESULT CALLBACK caps_proc(int code, WPARAM message, LPARAM data) {
             LPARAM flags = (key->scanCode & 0xffff) |
                 ((key->flags & LLKHF_EXTENDED) ? 0x10000 : 0) |
                 (!down ? 0x20000 : 0);
-            if (vk < 256 && h->replayed[vk]) {
+            if (vk < 256 && (h->replayed[vk] ||
+                (h->replay_pending && vk!=VK_CAPITAL && (!h->caps.held || h->caps.used)))) {
                 if (!down) h->replayed[vk] = 0;
-                if (PostThreadMessageW(h->thread_id, KS_REPLAY_KEY, vk, flags)) return 1;
+                // Do not let later physical letters overtake a deferred letter.
+                if (queue_replay(h,KS_REPLAY_KEY,vk,flags)) return 1;
             }
             DWORD toneAction=ks_caps_tone_event_step(&h->caps,h->tone_held,vk,key->scanCode,
                 (key->flags & LLKHF_EXTENDED)!=0,down,InterlockedCompareExchange(&h->tones,0,0),
@@ -239,27 +282,29 @@ static LRESULT CALLBACK caps_proc(int code, WPARAM message, LPARAM data) {
             DWORD action;
             if (ime_guard_key && vk == ime_guard_key && down && h->caps.held && !h->caps.used &&
                 !h->caps.chord && !h->caps.suppressed && !h->secondary_suppressed &&
-                !h->tertiary_suppressed && !h->quaternary_suppressed &&
+                !h->tertiary_suppressed && !h->quaternary_suppressed && !h->fifth_suppressed &&
                 (repeated || (DWORD)(key->time - h->caps_pressed_at) < 35)) {
                 // A brief rollover between independent taps is ordinary input.
                 h->caps.used = 1;
                 action = REPLAY;
-            } else action = ks_caps_cycle_step(&h->caps, &h->secondary_suppressed, &h->tertiary_suppressed,&h->quaternary_suppressed,
+            } else action = ks_caps_five_step(&h->caps, &h->secondary_suppressed, &h->tertiary_suppressed,&h->quaternary_suppressed,&h->fifth_suppressed,
                 vk, down, secondary,
                 (DWORD)InterlockedCompareExchange(&h->tertiary, 0, 0),
                 (DWORD)InterlockedCompareExchange(&h->quaternary, 0, 0),
+                (DWORD)InterlockedCompareExchange(&h->fifth, 0, 0),
                 (DWORD)InterlockedCompareExchange(&h->cycle_key, 0, 0));
             if (action & REPLAY) {
                 if (vk != VK_CAPITAL && vk < 256) {
-                    if (PostThreadMessageW(h->thread_id, KS_REPLAY, vk, flags)) {
+                    if (queue_replay(h,KS_REPLAY,vk,flags)) {
                         h->replayed[vk] = 1;
                         return 1;
                     }
-                } else PostThreadMessageW(h->thread_id, KS_REPLAY, 0, 0);
+                } else queue_replay(h,KS_REPLAY,0,0);
             }
             if (action & FIRE) PostThreadMessageW(h->receiver, KS_COMMAND, 0, 0);
             if (action & FIRE_IME) PostThreadMessageW(h->receiver, KS_COMMAND, 1, 0);
             if (action & FIRE_CHINESE) PostThreadMessageW(h->receiver, KS_COMMAND, 2, 0);
+            if (action & FIRE_RUSSIAN) PostThreadMessageW(h->receiver, KS_COMMAND, 9, 0);
             if (action & FIRE_TRADITIONAL) PostThreadMessageW(h->receiver, KS_COMMAND, 3, 0);
             if (action & SWALLOW) return 1;
         }
@@ -312,24 +357,8 @@ static DWORD WINAPI hook_loop(void *parameter) {
     if (!h->hook) return 0;
     while (GetMessageW(&message, NULL, 0, 0) > 0) {
         if (message.message == KS_REPLAY || message.message == KS_REPLAY_KEY) {
-            /* SendInput only after the low-level hook has returned. */
-            INPUT events[3] = {0};
-            UINT count = 0;
-            if (message.message == KS_REPLAY) {
-                events[0].type = events[1].type = INPUT_KEYBOARD;
-                events[0].ki.wVk = events[1].ki.wVk = VK_CAPITAL;
-                events[1].ki.dwFlags = KEYEVENTF_KEYUP;
-                count = 2;
-            }
-            if (message.wParam) {
-                INPUT *event = &events[count++];
-                event->type = INPUT_KEYBOARD;
-                event->ki.wVk = (WORD)message.wParam;
-                event->ki.wScan = (WORD)(message.lParam & 0xffff);
-                event->ki.dwFlags = ((message.lParam & 0x10000) ? KEYEVENTF_EXTENDEDKEY : 0) |
-                    ((message.lParam & 0x20000) ? KEYEVENTF_KEYUP : 0);
-            }
-            SendInput(count, events, sizeof(INPUT));
+            /* Preserve FIFO order across all deferred physical key events. */
+            deliver_replay(h,&message);
         } else {
             TranslateMessage(&message);
             DispatchMessageW(&message);
@@ -371,6 +400,7 @@ API void ks_set_active(BOOL active) {
     if(mode==2)InterlockedCompareExchange(&hooks[1].active,2,0);
     if(mode!=2 || InterlockedCompareExchange(&hooks[1].active,0,0)!=3)InterlockedExchange(&hooks[1].active,mode);
 }
+API void ks_set_fifth(DWORD key) { InterlockedExchange(&hooks[0].fifth, key); }
 API void ks_set_quaternary(DWORD key) { InterlockedExchange(&hooks[0].quaternary, key); }
 API void ks_set_cycle_key(DWORD key) { InterlockedExchange(&hooks[0].cycle_key, key); }
 API void ks_set_secondary(DWORD key) { InterlockedExchange(&hooks[0].secondary, key); }

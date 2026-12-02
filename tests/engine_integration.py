@@ -45,7 +45,7 @@ try:
  assert request('get_state')['dictionary']==entries[:1]
  layout=state['layouts'][0];slots=[dict(hkl=layout['hkl'],mode=layout['modes'][0]['value'],name='검증 입력기')]
  state=request('save_slots',dict(slots=slots));assert state['slots']==slots and not state['firstRun']
- assert state['version']=='1.2.2' and state['selectorRenderer']=='tauri'
+ assert state['version']=='1.4.0' and state['selectorRenderer']=='tauri'
  state=request('set_general',dict(capsNotice=False));assert state['general']['capsNotice'] is False
  state=request('set_enabled',dict(enabled=False))
  state=request('set_enabled',dict(enabled=True));assert state['general']['capsNotice'] is False
@@ -88,6 +88,13 @@ try:
  state=request('reset_defaults',dict(confirmed=True));assert not state['dictionary'] and state['language']=='ko'
  assert state['general']['capsNotice'] is True
  request('execute',dict(command='do not execute'),False)
+ assert request('convert_russian',dict(text='프리벳',source='ko'))['candidates'][0]=='привет'
+ assert request('convert_russian',dict(text='privet',source='en'))['candidates'][0]=='привет'
+ request('convert_russian',dict(text='abc',source='other'),False)
+ state=request('get_state');assert state['features']['ru'] and state['shortcuts']['ru']==dict(mode='caps',key='R') and state['shortcuts']['ja']==dict(mode='caps',key='J')
+ request('set_shortcut',dict(name='ru',mode='caps',key='J'),False)
+ state=request('set_shortcut',dict(name='ru',mode='ctrl_alt',key='F8'));assert state['shortcuts']['ru']['key']=='F8'
+ state=request('set_feature',dict(name='ru',enabled=False));assert not state['features']['ru']
  assert startup_value()==before,'Real startup registry changed'
  p.stdin.close();p.wait(timeout=10);assert p.returncode==0,p.stderr.read().decode('utf-8','replace')[-2000:]
  report=dict(passed=True,frozen=frozen,checks=checks,real_startup_unchanged=True,external_input_sent=False,graceful_parent_pipe_close=True)

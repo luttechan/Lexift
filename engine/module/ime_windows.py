@@ -152,8 +152,9 @@ def target_is_foreground(hwnd: int) -> bool:
     """Check focus without activating anything, including another editor child."""
     if sys.platform != "win32" or not hwnd or not user32.IsWindow(hwnd):
         return False
-    return (int(user32.GetForegroundWindow() or 0) == _root(hwnd)
-            and get_target_window() == hwnd)
+    # Shell/XAML input can be hosted in another top-level window. The
+    # foreground queue's exact keyboard focus is authoritative even then.
+    return bool(user32.GetForegroundWindow()) and get_target_window() == hwnd
 
 
 def _installed_hkl(language: int) -> int:

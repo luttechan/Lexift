@@ -35,7 +35,7 @@ def main():
     from i18n import LANGUAGES,SUPPORTED,language,set_language,tr
     from update_core import strict_json
     qt=QGuiApplication([]);qt.setQuitOnLastWindowClosed(False);qt.setApplicationName('Lexift');qt.setOrganizationName('LuteTools')
-    app.setup_logging()
+    if not args.diagnostic:app.setup_logging()
     diagnostic_folder=None
     if args.diagnostic:
         diagnostic_folder=tempfile.TemporaryDirectory(prefix='lexift-desktop-check-')
@@ -117,7 +117,7 @@ def main():
         def _create_tray_menu(self):self.tray_menu=None
         def _style_tray_menu(self):pass
         def _show_conversion_notice(self,language,enabled):
-            title=tr({'ja':'한일 변환','zh':'한중 변환','zh_tw':'번체 / 주음부호','zh_bopomofo':'주음부호'}[language])
+            title=tr({'ja':'한일 변환','zh':'한중 변환','zh_tw':'번체 / 주음부호','zh_bopomofo':'주음부호','ru_ko':'한러 변환','ru_en':'영러 변환'}[language])
             notices.show(title+('  ON' if enabled else '  OFF'),'conversion','bottom',1500)
         def _prepare_quit_dialog(self):pass
         def show_window(self,page=0):
@@ -152,15 +152,15 @@ def main():
 
     def snapshot(c):
         layouts=available_layouts()
-        shortcuts={name:dict(mode=binding.mode,key=binding.key) for name,binding in [('selector',c.binding),('ja',c.ime_binding),('zh',c.chinese_binding),('zh_tw',c.traditional_binding)]}
+        shortcuts={name:dict(mode=binding.mode,key=binding.key) for name,binding in [('selector',c.binding),('ja',c.ime_binding),('zh',c.chinese_binding),('zh_tw',c.traditional_binding),('ru',c.russian_binding)]}
         ready=args.diagnostic or c.first_run or not c._enabled or not any(c.features.values()) or c._running
-        return dict(selectorRenderer="tauri",lastSelection=c.last_selection,version=app.VERSION,connected=True,diagnostic=args.diagnostic,status='error' if c.startup_error else 'ready' if ready else 'starting',error=c.startup_error,enabled=c._enabled,running=c._running,firstRun=c.first_run,language=language(),features=c.features.copy(),shortcuts=shortcuts,slots=c.slots,layouts=[dict(hkl=x.hkl,name=x.name,tag=x.tag,family=x.family,modes=[dict(value=value,label=tr(label)) for value,label in mode_options(x)]) for x in layouts],dictionary=c.custom_dictionary.entries,general=dict(showDashboard=c.store.value('general/show_dashboard',True,type=bool),startNotice=c.store.value('general/start_notice',True,type=bool),sound=c.store.value('general/sound',True,type=bool),autoStart=app.startup_enabled(),capsNotice=c.store.value("general/caps_notice",True,type=bool)),languages=[dict(value=code,label=name) for code,name in LANGUAGES],translations={key:tr(key) for key in translation_keys})
+        return dict(conversionMode=mode.language if mode.enabled else "",selectorRenderer="tauri",lastSelection=c.last_selection,version=app.VERSION,connected=True,diagnostic=args.diagnostic,status='error' if c.startup_error else 'ready' if ready else 'starting',error=c.startup_error,enabled=c._enabled,running=c._running,firstRun=c.first_run,language=language(),features=c.features.copy(),shortcuts=shortcuts,slots=c.slots,layouts=[dict(hkl=x.hkl,name=x.name,tag=x.tag,family=x.family,modes=[dict(value=value,label=tr(label)) for value,label in mode_options(x)]) for x in layouts],dictionary=c.custom_dictionary.entries,general=dict(showDashboard=c.store.value('general/show_dashboard',True,type=bool),startNotice=c.store.value('general/start_notice',True,type=bool),sound=c.store.value('general/sound',True,type=bool),autoStart=app.startup_enabled(),capsNotice=c.store.value("general/caps_notice",True,type=bool)),languages=[dict(value=code,label=name) for code,name in LANGUAGES],translations={key:tr(key) for key in translation_keys})
 
     event('status',dict(stage='connecting',message='단축키와 입력 환경을 연결하고 있습니다.'))
     controller=Controller(qt)
     controller._window=View()
     if args.diagnostic:controller.caps_indicator.stop()
-    if not controller.first_run:controller._start_hook(notify=False)
+    if not controller.first_run:controller._start_hook(notify=True)
     controller.publish()
 
     def boolean(value):
@@ -172,6 +172,8 @@ def main():
         if action=='get_state':pass
         elif action=='candidate_ack':
             mode.desktop_ack(payload.get('revision'));return True
+        elif action=='notice_ack':
+            notices.ack(payload.get('revision'));return True
         elif action=='diagnostic_popup':
             if not args.diagnostic:raise UserError('진단 모드에서만 사용할 수 있습니다.')
             if payload.get('surface')=='notice-popup':
@@ -212,6 +214,10 @@ def main():
             if payload.get('open'):c.overlay.open(c.slots,0)
             if 'key' in payload:c.overlay.navigate_virtual_key(int(payload['key']))
             return c.overlay.frame()
+        elif action=='convert_russian':
+            from russian_reading import candidates
+            source=payload.get('source','ko');text=payload.get('text','')
+            return dict(candidates=candidates(text,source))
         elif action=='set_enabled':c.set_enabled(boolean(payload.get('enabled')))
         elif action=='set_feature':
             name=payload.get('name')
@@ -219,11 +225,11 @@ def main():
             c.set_feature_enabled(name,boolean(payload.get('enabled')))
         elif action=='set_shortcut':
             name=payload.get('name')
-            if name not in ('selector','ja','zh','zh_tw'):raise UserError('단축키 기능을 확인하세요.')
+            if name not in ('selector','ja','zh','zh_tw','ru'):raise UserError('단축키 기능을 확인하세요.')
             binding=HotkeyBinding(payload.get('mode',''),payload.get('key',''))
-            others={n:b for n,b in [('selector',c.binding),('ja',c.ime_binding),('zh',c.chinese_binding),('zh_tw',c.traditional_binding)] if n!=name}
+            others={n:b for n,b in [('selector',c.binding),('ja',c.ime_binding),('zh',c.chinese_binding),('zh_tw',c.traditional_binding),('ru',c.russian_binding)] if n!=name}
             if binding in others.values() or (c.features['tone'] and binding.mode=='caps' and binding.key in '01234'):raise UserError('이미 사용 중인 단축키입니다.')
-            {'selector':c.change_shortcut,'ja':c.change_ime_shortcut,'zh':c.change_chinese_shortcut,'zh_tw':c.change_traditional_shortcut}[name](binding)
+            {'selector':c.change_shortcut,'ja':c.change_ime_shortcut,'zh':c.change_chinese_shortcut,'zh_tw':c.change_traditional_shortcut,'ru':c.change_russian_shortcut}[name](binding)
         elif action=='save_slots':
             slots=payload.get('slots');available={x.hkl:x for x in available_layouts()}
             if not isinstance(slots,list) or not 1<=len(slots)<=15:raise UserError('입력기는 1개에서 15개까지 등록할 수 있습니다.')

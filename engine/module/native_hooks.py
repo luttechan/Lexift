@@ -28,6 +28,8 @@ def library():
             dll.ks_set_tertiary.restype = None
             dll.ks_set_quaternary.argtypes = [wintypes.DWORD]
             dll.ks_set_quaternary.restype = None
+            dll.ks_set_fifth.argtypes = [wintypes.DWORD]
+            dll.ks_set_fifth.restype = None
             dll.ks_set_tones.argtypes=[wintypes.BOOL]
             dll.ks_set_tones.restype=None
             dll.ks_set_cycle_key.argtypes = [wintypes.DWORD]

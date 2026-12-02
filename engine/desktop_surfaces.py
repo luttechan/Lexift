@@ -10,18 +10,33 @@ class Notices(QObject):
         self.publish=publish
         self.kind=None
         self.revision=0
+        self.presented=False
+        self.duration=1000
         self.timer=QTimer(self)
         self.timer.setSingleShot(True)
         self.timer.timeout.connect(self.hide)
 
     def show(self,text,kind,placement,duration,title=''):
+        # Caps release notifications can arrive after the conversion chord.
+        # They must not replace its ON/OFF result or shorten its lifetime.
+        if self.kind=='conversion' and kind in ('caps','cursor') and self.timer.isActive():
+            return
         duration=max(500,min(int(duration),10000))
         self.timer.stop()
         self.revision+=1
         self.kind=kind
+        self.presented=False
+        self.duration=duration
         self.publish('notice-popup',dict(visible=True,revision=self.revision,text=str(text),
                                         title=str(title),placement=placement,kind=kind,duration=duration))
-        self.timer.start(duration)
+        # A hidden/cold WebView may not be ready on the first event. Give it a
+        # bounded delivery window, then measure visibility from its first paint.
+        self.timer.start(duration+3500)
+
+    def ack(self,revision):
+        if self.kind is None or revision!=self.revision or self.presented:return
+        self.presented=True
+        self.timer.start(self.duration)
 
     def hide(self,kind=None):
         if self.kind is None or (kind is not None and self.kind!=kind):

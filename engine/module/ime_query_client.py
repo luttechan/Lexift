@@ -91,7 +91,7 @@ class QueryClient(QObject):
                 continue
             if data.get('event')=='ready':
                 self.ready=True;self.timer.stop();self._send()
-            elif data.get('id')==self.serial:
+            elif self.pending and data.get('id')==self.pending[0]==self.serial:
                 if not data.get('partial') and not candidates and not data.get('error'):
                     if self.shared_desktop and self.recoveries<2:
                         self.retry_private=True;self.process.kill();return
@@ -102,7 +102,8 @@ class QueryClient(QObject):
                     self.timer.stop()
                     self.pending=None
                     self.recoveries=0
-                self.result.emit(self.serial,data)
+                from japanese_normalization import normalize_candidates
+                self.result.emit(self.serial,normalize_candidates(data))
 
     def _error(self, error):
         if error==QProcess.ProcessError.FailedToStart:

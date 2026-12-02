@@ -51,7 +51,7 @@ from layout_profiles import (
     needs_first_run_setup, sanitized_slots, editable_slots, MAX_SLOTS, preferred_mode,
 )
 
-VERSION = "1.2.2"
+VERSION = "1.4.0"
 ORGANIZATION = "LuteTools"
 PRODUCT = "Lexift"
 SELECTION_KEYS = "1234567890ABCDE"
@@ -1250,9 +1250,9 @@ class MainWindow(QWidget):
     def current_ime_binding(self):
         try:
             return HotkeyBinding(self.store.value('ime_hotkey/mode', 'caps', str),
-                                 self.store.value('ime_hotkey/key', 'A', str))
+                                 self.store.value('ime_hotkey/key', 'J', str))
         except ValueError:
-            return HotkeyBinding('caps', 'A')
+            return HotkeyBinding('caps', 'J')
 
     def current_chinese_binding(self):
         try:
@@ -1556,6 +1556,7 @@ class Dispatcher(QObject):
     ime_requested = Signal(int)
     chinese_requested = Signal(int)
     traditional_requested = Signal(int)
+    russian_requested = Signal(int)
     tone_requested = Signal(int,int)
     navigation = Signal(int)
 
@@ -1599,7 +1600,7 @@ class LexiftController(QObject):
         self._hook_warming=False
         self._hook_notify=False
         self._enabled = True
-        self.features={name:self.store.value('features/'+name,name!='tone',type=bool) for name in ('selector','ja','zh','zh_tw','tone')}
+        self.features={name:self.store.value('features/'+name,name!='tone',type=bool) for name in ('selector','ja','zh','zh_tw','ru','tone')}
         from custom_dictionary import CustomDictionary
         self.custom_dictionary=CustomDictionary(self.store)
         self._sounds=None
@@ -1613,11 +1614,11 @@ class LexiftController(QObject):
             self.binding = HotkeyBinding()
         try:
             self.ime_binding = HotkeyBinding(self.store.value('ime_hotkey/mode', 'caps', str),
-                                             self.store.value('ime_hotkey/key', 'A', str))
+                                             self.store.value('ime_hotkey/key', 'J', str))
         except ValueError:
-            self.ime_binding = HotkeyBinding('caps', 'A')
+            self.ime_binding = HotkeyBinding('caps', 'J')
         if self.ime_binding == self.binding:
-            self.ime_binding = HotkeyBinding('caps', 'A' if self.binding.key != 'A' else 'J')
+            self.ime_binding = HotkeyBinding('caps', 'J' if self.binding.key != 'J' else 'A')
             self.store.setValue('ime_hotkey/mode', self.ime_binding.mode)
             self.store.setValue('ime_hotkey/key', self.ime_binding.key)
         try:
@@ -1637,6 +1638,13 @@ class LexiftController(QObject):
                                           if HotkeyBinding('caps',key) not in (self.binding,self.ime_binding,self.chinese_binding))
         self.store.setValue('traditional_hotkey/mode',self.traditional_binding.mode)
         self.store.setValue('traditional_hotkey/key',self.traditional_binding.key)
+        try:self.russian_binding=HotkeyBinding(self.store.value('russian_hotkey/mode','caps',str),self.store.value('russian_hotkey/key','R',str))
+        except ValueError:self.russian_binding=HotkeyBinding('caps','R')
+        occupied=(self.binding,self.ime_binding,self.chinese_binding,self.traditional_binding)
+        if self.russian_binding in occupied or (self.features.get('tone') and self.russian_binding.mode=='caps' and self.russian_binding.key in '01234'):
+            self.russian_binding=next(HotkeyBinding('caps',key) for key in ('R',*KEY_LABELS) if key not in '01234' and HotkeyBinding('caps',key) not in occupied)
+        self.store.setValue('russian_hotkey/mode',self.russian_binding.mode)
+        self.store.setValue('russian_hotkey/key',self.russian_binding.key)
         self._last_ime_toggle = 0.0
         self._ime_toast = None
         self.caps_indicator=CapsLockIndicator(self)
@@ -1676,6 +1684,7 @@ class LexiftController(QObject):
         self.dispatch.hotkey.connect(self._hotkey)
         self.dispatch.ime_requested.connect(self._show_ime_panel)
         self.dispatch.chinese_requested.connect(lambda hwnd:self._show_ime_panel(hwnd,'zh'))
+        self.dispatch.russian_requested.connect(self._show_russian_panel)
         self.dispatch.traditional_requested.connect(lambda hwnd:self._show_ime_panel(hwnd,'zh_tw'))
         from pinyin_tone_input import ToneInput
         self.tone_input=ToneInput(self)
@@ -1798,7 +1807,7 @@ class LexiftController(QObject):
         if name not in self.features or self._stopping:return
         enabled=bool(enabled)
         if self.features[name]==enabled:return
-        if name=='tone' and enabled and any(binding.mode=='caps' and binding.key in '01234' for binding in (self.binding,self.ime_binding,self.chinese_binding,self.traditional_binding)):
+        if name=='tone' and enabled and any(binding.mode=='caps' and binding.key in '01234' for binding in (self.binding,self.ime_binding,self.chinese_binding,self.traditional_binding,self.russian_binding)):
             QMessageBox.warning(self._window,tr('단축키'),tr('이미 사용 중인 단축키입니다.'));self._sync_enabled_ui();return
         previous=self.features[name];running=self._running
         if running:self.hook.stop();self._running=False
@@ -1819,7 +1828,7 @@ class LexiftController(QObject):
         self._running=self._enabled and not self.first_run and any(self.features.values()) and self._navigation_started
         if name=='selector' and not enabled:
             self._cancel_switch();self.overlay._selection_revision+=1;self.overlay.hide()
-        if name in ('ja','zh','zh_tw') and not enabled:
+        if name in ('ja','zh','zh_tw','ru') and not enabled:
             from ime_inline import inline_mode
             inline_mode().release(name)
             if not self.features['zh'] and not self.features['zh_tw']:inline_mode().release('zh')
@@ -1944,7 +1953,7 @@ class LexiftController(QObject):
         if self._stopping:return
         from ime_inline import inline_mode
         snapshot={key:self.store.value(key) for key in self.store.allKeys()}
-        old=(self.binding,self.ime_binding,self.chinese_binding,self.traditional_binding,dict(self.features),self.slots,self.first_run)
+        old=(self.binding,self.ime_binding,self.chinese_binding,self.traditional_binding,self.russian_binding,dict(self.features),self.slots,self.first_run)
         running=self._running
         startup=startup_enabled()
         replacement=None
@@ -1953,10 +1962,11 @@ class LexiftController(QObject):
             if not slots:raise RuntimeError(tr('현재 Windows에서 사용할 수 있는 입력기가 없습니다.'))
             if running:self.hook.stop();self._running=False
             self.binding=HotkeyBinding('caps','Q')
-            self.ime_binding=HotkeyBinding('caps','A')
+            self.ime_binding=HotkeyBinding('caps','J')
             self.chinese_binding=HotkeyBinding('caps','C')
             self.traditional_binding=HotkeyBinding('caps','T')
-            self.features={name:name!='tone' for name in ('selector','ja','zh','zh_tw','tone')}
+            self.russian_binding=HotkeyBinding('caps','R')
+            self.features={name:name!='tone' for name in ('selector','ja','zh','zh_tw','ru','tone')}
             replacement=self._make_keyboard_hook(self.binding)
             if running:replacement.start()
             if startup:set_startup_enabled(False)
@@ -1967,13 +1977,13 @@ class LexiftController(QObject):
                     ('migration/from_kanashift',False)):
                 self.store.setValue(key,value)
             for prefix,binding in (('hotkey',self.binding),('ime_hotkey',self.ime_binding),
-                                   ('chinese_hotkey',self.chinese_binding),('traditional_hotkey',self.traditional_binding)):
+                                   ('chinese_hotkey',self.chinese_binding),('traditional_hotkey',self.traditional_binding),('russian_hotkey',self.russian_binding)):
                 self.store.setValue(prefix+'/mode',binding.mode);self.store.setValue(prefix+'/key',binding.key)
             for name,value in self.features.items():self.store.setValue('features/'+name,value)
             self.custom_dictionary.replace([])
         except Exception as error:
             if replacement is not None:replacement.stop()
-            self.binding,self.ime_binding,self.chinese_binding,self.traditional_binding,self.features,self.slots,self.first_run=old
+            self.binding,self.ime_binding,self.chinese_binding,self.traditional_binding,self.russian_binding,self.features,self.slots,self.first_run=old
             self.store.clear()
             for key,value in snapshot.items():self.store.setValue(key,value)
             self.store.sync()
@@ -2079,7 +2089,7 @@ class LexiftController(QObject):
     def change_shortcut(self, binding: HotkeyBinding):
         if getattr(self,'features',{}).get('tone',False) and binding.mode=='caps' and binding.key in '01234':
             QMessageBox.warning(self.window,tr('단축키'),tr('이미 사용 중인 단축키입니다.'));return
-        if binding in (self.ime_binding,getattr(self,'chinese_binding',None),getattr(self,'traditional_binding',None)):
+        if binding in (self.ime_binding,getattr(self,'chinese_binding',None),getattr(self,'traditional_binding',None),getattr(self,'russian_binding',None)):
             self.window.update_shortcut_ui(self.binding)
             QMessageBox.warning(self.window, 'Lexift', '다른 기능의 단축키와 겹쳐 저장할 수 없습니다.')
             return
@@ -2118,7 +2128,7 @@ class LexiftController(QObject):
     def change_ime_shortcut(self, binding):
         if getattr(self,'features',{}).get('tone',False) and binding.mode=='caps' and binding.key in '01234':
             QMessageBox.warning(self.window,tr('단축키'),tr('이미 사용 중인 단축키입니다.'));return
-        if binding in (self.binding,getattr(self,'chinese_binding',None),getattr(self,'traditional_binding',None)):
+        if binding in (self.binding,getattr(self,'chinese_binding',None),getattr(self,'traditional_binding',None),getattr(self,'russian_binding',None)):
             self.window.update_ime_shortcut_ui(self.ime_binding)
             QMessageBox.warning(self.window, 'Lexift', '다른 기능의 단축키와 겹쳐 저장할 수 없습니다.')
             return
@@ -2157,7 +2167,7 @@ class LexiftController(QObject):
     def change_chinese_shortcut(self, binding):
         if getattr(self,'features',{}).get('tone',False) and binding.mode=='caps' and binding.key in '01234':
             QMessageBox.warning(self.window,tr('단축키'),tr('이미 사용 중인 단축키입니다.'));return
-        if binding in (self.binding,self.ime_binding,getattr(self,'traditional_binding',None)):
+        if binding in (self.binding,self.ime_binding,getattr(self,'traditional_binding',None),getattr(self,'russian_binding',None)):
             self.window.update_chinese_shortcut_ui(self.chinese_binding)
             QMessageBox.warning(self.window, 'Lexift', '다른 기능의 단축키와 겹쳐 저장할 수 없습니다.')
             return
@@ -2196,7 +2206,7 @@ class LexiftController(QObject):
     def change_traditional_shortcut(self,binding):
         if getattr(self,'features',{}).get('tone',False) and binding.mode=='caps' and binding.key in '01234':
             QMessageBox.warning(self.window,tr('단축키'),tr('이미 사용 중인 단축키입니다.'));return
-        if binding in (self.binding,self.ime_binding,self.chinese_binding):
+        if binding in (self.binding,self.ime_binding,self.chinese_binding,self.russian_binding):
             self.window.update_traditional_shortcut_ui(self.traditional_binding)
             QMessageBox.warning(self.window,tr('단축키'),tr('다른 기능의 단축키와 겹쳐 저장할 수 없습니다.'));return
         if binding==self.traditional_binding:return
@@ -2217,6 +2227,27 @@ class LexiftController(QObject):
         self.hook=replacement;self._running=running
         self.store.setValue('traditional_hotkey/mode',binding.mode);self.store.setValue('traditional_hotkey/key',binding.key)
         self.store.sync();self.window.update_traditional_shortcut_ui(binding)
+
+    def change_russian_shortcut(self,binding):
+        if binding in (self.binding,self.ime_binding,self.chinese_binding,self.traditional_binding) or (self.features.get('tone') and binding.mode=='caps' and binding.key in '01234'):
+            QMessageBox.warning(self.window,tr('단축키'),tr('이미 사용 중인 단축키입니다.'));return
+        if binding==self.russian_binding:return
+        old=self.russian_binding;running=self._running
+        if running:self.hook.stop();self._running=False
+        self.russian_binding=binding
+        replacement=self._make_keyboard_hook(self.binding)
+        try:
+            if running:replacement.start()
+        except Exception as error:
+            replacement.stop();self.russian_binding=old
+            self.hook=self._make_keyboard_hook(self.binding)
+            try:
+                if running:self.hook.start();self._running=True
+            except Exception:logging.exception('Could not restore Russian shortcut')
+            QMessageBox.warning(self.window,tr('단축키 변경 실패'),error_text(error,'shortcut'));return
+        self.hook=replacement;self._running=running
+        self.store.setValue('russian_hotkey/mode',binding.mode);self.store.setValue('russian_hotkey/key',binding.key)
+        self.store.sync()
 
     def save_slots(self, slots):
         slots = sanitized_slots(slots)
@@ -2271,12 +2302,21 @@ class LexiftController(QObject):
                          on_chinese=(lambda hwnd:self.dispatch.chinese_requested.emit(hwnd)) if features['zh'] else None,chinese_binding=self.chinese_binding,
                          on_traditional=(lambda hwnd:self.dispatch.traditional_requested.emit(hwnd)) if features.get('zh_tw',False) else None,
                          traditional_binding=getattr(self,'traditional_binding',HotkeyBinding('caps','T')),
+                         on_russian=(lambda hwnd:self.dispatch.russian_requested.emit(hwnd)) if features.get('ru',False) else None,
+                         russian_binding=getattr(self,'russian_binding',HotkeyBinding('caps','R')),
                          on_tone=(lambda hwnd,tone:self.dispatch.tone_requested.emit(hwnd,tone)) if features.get('tone',False) else None)
+
+    def _show_russian_panel(self,hwnd=0):
+        from ime_inline import inline_mode
+        mode=inline_mode()
+        language='ru_en' if mode.enabled and mode.language=='ru_ko' else 'ru_ko'
+        if mode.enabled and mode.language=='ru_en':language='ru_en'
+        self._show_ime_panel(hwnd,language)
 
     def _show_ime_panel(self, hwnd=0, language='ja'):
         if not getattr(self, '_enabled', True) or self._stopping or getattr(self, '_confirming_quit', False):
             return
-        feature='zh_tw' if language=='zh_bopomofo' else language
+        feature='ru' if language.startswith('ru_') else 'zh_tw' if language=='zh_bopomofo' else language
         if not getattr(self,'features',{}).get(feature,True):return
         from ime_inline import inline_mode
         mode=inline_mode()
@@ -2288,7 +2328,9 @@ class LexiftController(QObject):
         if not turning_off and (not target or not target_is_foreground(target)):
             return
         now = time.monotonic()
-        if now - self._last_ime_toggle < (.04 if cycling else .28):
+        # Native hooks already suppress held-key repeats; retain only a short
+        # duplicate-delivery guard so deliberate fast toggles are not dropped.
+        if now - self._last_ime_toggle < .04:
             return
         self._last_ime_toggle = now
         self._cancel_switch()
@@ -2299,7 +2341,7 @@ class LexiftController(QObject):
             self._korean_activation.cancel()
             if enabled:
                 self.tone_input.cancel()
-                self._korean_activation.activate(target)
+                self._korean_activation.activate(target,hangul=language!='ru_en')
             self._show_conversion_notice(language,enabled)
             self._sound()
         except (OSError, RuntimeError) as error:
@@ -2314,7 +2356,7 @@ class LexiftController(QObject):
             self._ime_toast_timer = QTimer(self)
             self._ime_toast_timer.setSingleShot(True)
             self._ime_toast_timer.timeout.connect(self._ime_toast.hide)
-        title=tr({'ja':'한–일 변환','zh':'한–중 변환','zh_tw':'한–중 번체','zh_bopomofo':'주음부호'}[language])
+        title=tr({'ja':'한–일 변환','zh':'한–중 변환','zh_tw':'한–중 번체','zh_bopomofo':'주음부호','ru_ko':'한러 변환','ru_en':'영러 변환'}[language])
         self._ime_toast.setText(title+('  ON' if enabled else '  OFF'))
         self._ime_toast.adjustSize()
         screen=QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
@@ -2343,7 +2385,7 @@ class LexiftController(QObject):
             return
         if not getattr(self,'features',{}).get('selector',True):return
         now = time.monotonic()
-        if now - self._last_hotkey < .28:
+        if now - self._last_hotkey < .04:
             return
         self._last_hotkey = now
         if hwnd:
@@ -2679,7 +2721,7 @@ class LanguagePicker(QDialog):
 def setup_logging():
     root = logging.getLogger()
     root.setLevel(logging.INFO)
-    if not root.handlers:
+    if not any(getattr(handler,'_lexift_log',False) for handler in root.handlers):
         from update_apply import is_elevated
         from update_core import plain_path,UpdateError
         handler=logging.NullHandler()
@@ -2691,6 +2733,7 @@ def setup_logging():
                 handler=RotatingFileHandler(path,maxBytes=1024*1024,backupCount=2,encoding='utf-8')
         except (OSError,ValueError,RuntimeError,UpdateError):pass
         handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+        handler._lexift_log=True
         root.addHandler(handler)
 
 

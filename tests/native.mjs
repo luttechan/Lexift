@@ -18,11 +18,17 @@ try {
   let online=false,lastError='';
   for(let n=0;n<300;n++){if(child.exitCode!==null)throw Error(`Desktop exited (${child.exitCode}): ${log}`);try{const response=await fetch(endpoint+'/json/version');if(response.ok){online=true;break}}catch(error){lastError=String(error.cause||error)}await new Promise(done=>setTimeout(done,100));}
   assert(online,'WebView2 debug endpoint did not initialize: '+lastError);
-  browser=await chromium.connectOverCDP(endpoint);const context=browser.contexts()[0];
+  let connectionError;
+  for(let attempt=0;attempt<10;attempt++) {
+    try {browser=await chromium.connectOverCDP(endpoint,{timeout:5000});break}
+    catch(error){connectionError=error;if(child.exitCode!==null)throw error;await new Promise(done=>setTimeout(done,500))}
+  }
+  if(!browser)throw connectionError;
+  const context=browser.contexts()[0];
   let page;
   for(let n=0;n<150;n++){page=context.pages().find(p=>p.url().includes('tauri.localhost')&&!new URL(p.url()).search);if(page)break;await new Promise(done=>setTimeout(done,100));}
   assert(page,`Main WebView not found: ${context.pages().map(p=>p.url()).join(',')}`);
-  await page.getByRole('heading',{name:'입력은 그대로.',exact:true}).waitFor({timeout:25000});
+  await page.getByRole('heading',{name:'홈',exact:true}).waitFor({timeout:25000});
   const firstReadyMs=Math.round(performance.now()-started);
   const rpc=(action,payload={})=>page.evaluate(({action,payload})=>window.__TAURI_INTERNALS__.invoke('engine_command',{action,payload}),{action,payload});
   const nativeVisibility=async(visible)=>{
@@ -36,6 +42,9 @@ try {
   };
   const state=await rpc('get_state');assert(state.connected&&state.diagnostic&&!state.running);
   const checks=['Real Tauri IPC connected to frozen engine','Diagnostic mode installs no global keyboard hooks'];
+  assert.equal(state.version,'1.4.0');
+  assert.deepEqual(state.shortcuts.ja,{mode:'caps',key:'J'});
+  checks.push('Frozen engine uses the new Caps J Japanese default');
   await page.screenshot({path:join(root,`verification/native-${target}-dashboard.png`)});
   const rejected=await page.evaluate(async()=>{try{await window.__TAURI_INTERNALS__.invoke('engine_command',{action:'execute',payload:{command:'never execute'}});return false}catch{return true}});
   assert(rejected);checks.push('Host rejects unregistered engine operations');
@@ -77,6 +86,9 @@ try {
   const candidate=context.pages().find(p=>p.url().includes('?candidate'));
   const notice=context.pages().find(p=>p.url().includes('?notice-popup'));
   assert(candidate&&notice);
+  const noticeErrors=[];
+  notice.on('pageerror',error=>noticeErrors.push(String(error.stack||error)));
+  notice.on('console',message=>{if(message.type()==='error')noticeErrors.push(message.text())});
   const popupVisibility=async(p,visible)=>{
     let snapshot;
     for(let n=0;n<60;n++){
@@ -84,27 +96,96 @@ try {
       if(snapshot.nativeVisible===visible)return snapshot;
       await new Promise(done=>setTimeout(done,50));
     }
+    await writeFile(join(root,'verification/native-notice-errors.json'),JSON.stringify(noticeErrors,null,2));
     assert.fail(`Popup did not reach visibility ${visible}: ${JSON.stringify(snapshot)}`);
   };
+  const memoryLevel=async(p,expected)=>{
+    let snapshot;
+    for(let n=0;n<30;n++){
+      snapshot=await p.evaluate(()=>window.__TAURI_INTERNALS__.invoke('memory_snapshot'));
+      if(snapshot.supported&&snapshot.level===expected)return;
+      await new Promise(done=>setTimeout(done,50));
+    }
+    assert.fail(`Memory policy should be ${expected}: ${JSON.stringify(snapshot)}`);
+  };
+  await page.evaluate(()=>window.__TAURI_INTERNALS__.invoke('ui_ready',{show:false}));
+  await memoryLevel(page,1);
+  await page.evaluate(()=>window.__TAURI_INTERNALS__.invoke('ui_ready',{show:true}));
+  await memoryLevel(page,0);
+  checks.push('Background startup memory policy returns to normal on main-window display');
+  const menuTimings=await page.evaluate(async()=>{
+    const timings=[];
+    for(const [label,title] of [['입력 언어','입력 언어'],['단축키','단축키'],['사용자 사전','사용자 사전'],['일반 설정','일반 설정'],['프로그램 정보','프로그램 정보'],['홈','홈']]) {
+      const started=performance.now();
+      const elapsed=await new Promise((resolve,reject)=>{
+        const observer=new MutationObserver(()=>{
+          if([...document.querySelectorAll('main h1')].some(element=>element.textContent===title&&!element.closest('[hidden]'))){observer.disconnect();clearTimeout(timeout);requestAnimationFrame(()=>resolve(performance.now()-started))}
+        });
+        const timeout=setTimeout(()=>{observer.disconnect();reject(Error(`Menu did not render: ${label}`))},2000);
+        observer.observe(document.querySelector('main'),{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['hidden']});
+        document.querySelector(`nav button[aria-label="${label}"]`).click();
+      });
+      timings.push({menu:label,elapsedMs:Math.round(elapsed*100)/100});
+    }
+    return timings;
+  });
+  await writeFile(join(root,'verification/native-menu-latency.json'),JSON.stringify({target,under100ms:menuTimings.every(row=>row.elapsedMs<100),timings:menuTimings},null,2));
+  checks.push('Every settings menu renders after returning from low memory');
   await rpc('diagnostic_popup',{surface:'candidate',visible:true});
   await candidate.getByRole('option',{name:'1 私',exact:true}).waitFor();
   assert(!(await popupVisibility(candidate,true)).nativeFocused);
-  await candidate.waitForFunction(()=>{const list=document.querySelector('.candidate-list');return list&&list.scrollHeight<=list.clientHeight;});
+  await memoryLevel(candidate,0);
+  await candidate.evaluate(()=>document.fonts.ready);
+  const candidateGeometry=await candidate.evaluate(()=>{
+    const list=document.querySelector('.candidate-list'),panel=document.querySelector('.candidate-popup');
+    return {innerWidth,innerHeight,dpr:devicePixelRatio,listHeight:list?.clientHeight,scrollHeight:list?.scrollHeight,panelHeight:panel?.getBoundingClientRect().height,header:panel?.querySelector('header')?.getBoundingClientRect().height,footer:panel?.querySelector('footer')?.getBoundingClientRect().height};
+  });
+  await writeFile(join(root,'verification/native-candidate-geometry.json'),JSON.stringify(candidateGeometry,null,2));
+  assert(candidateGeometry.scrollHeight<=candidateGeometry.listHeight,JSON.stringify(candidateGeometry));
   await candidate.screenshot({path:join(root,'verification/native-candidate-light.png')});
   await candidate.emulateMedia({colorScheme:'dark'});
   await candidate.screenshot({path:join(root,'verification/native-candidate-dark.png')});
   await rpc('diagnostic_popup',{surface:'candidate',visible:false});
   await popupVisibility(candidate,false);
+  await memoryLevel(candidate,1);
+  checks.push('Candidate returns to low memory after hiding and normal memory before display');
   checks.push('React candidate popup shows without focus and physically hides');
   await rpc('diagnostic_popup',{surface:'notice-popup',visible:true});
   assert(!(await popupVisibility(notice,true)).nativeFocused);
+  await memoryLevel(notice,0);
   await popupVisibility(notice,false);
+  await memoryLevel(notice,1);
+  checks.push('Notification memory policy follows its visibility');
   checks.push('React Caps notification shows without focus and expires');
+  for(let n=0;n<25;n++)await Promise.all([
+    rpc('diagnostic_popup',{surface:'candidate',visible:true}),
+    rpc('diagnostic_popup',{surface:'notice-popup',visible:true}),
+  ]);
+  await popupVisibility(candidate,true);await popupVisibility(notice,true);
+  await rpc('diagnostic_popup',{surface:'candidate',visible:false});
+  await popupVisibility(candidate,false);await popupVisibility(notice,false);
+  await rpc('diagnostic_popup',{surface:'notice-popup',visible:true});
+  await popupVisibility(notice,true);await popupVisibility(notice,false);
+  checks.push('Rapid overlapping candidates and notices recover for the next notification');
+  for(let n=0;n<5;n++)await rpc('diagnostic_popup',{surface:'candidate',visible:true});
+  await popupVisibility(candidate,true);
+  await page.evaluate(()=>window.__TAURI_INTERNALS__.invoke('restart_engine'));
+  await rpc('get_state');
+  await rpc('diagnostic_popup',{surface:'candidate',visible:true});
+  await popupVisibility(candidate,true);
+  await candidate.getByRole('option',{name:'1 私',exact:true}).waitFor();
+  await rpc('diagnostic_popup',{surface:'candidate',visible:false});
+  await popupVisibility(candidate,false);
+  await rpc('diagnostic_popup',{surface:'notice-popup',visible:true});
+  await popupVisibility(notice,true);await popupVisibility(notice,false);
+  checks.push('Candidate and notification both recover after engine revision reset');
   await rpc('tray_action',{name:'toggle'});
   assert(!(await rpc('get_state')).enabled);
   await rpc('tray_action',{name:'toggle'});
   checks.push('Tauri tray action updates engine state');
   await page.evaluate(()=>window.__TAURI_INTERNALS__.invoke('window_action',{action:'minimize'}));
+  await memoryLevel(page,1);
+  checks.push('Inactive main window uses low memory without suspending its renderer');
   checks.push('Native window minimize command works');
   const report={passed:true,target,firstReadyMs,checks,diagnostic:true,externalInputSent:false};await writeFile(join(root,`verification/native-${target}.json`),JSON.stringify(report,null,2));console.log(JSON.stringify(report));
   await page.evaluate(()=>window.__TAURI_INTERNALS__.invoke('quit_app')).catch(()=>{});

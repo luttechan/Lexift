@@ -13,6 +13,11 @@
 static DWORD inlineOwnerPid=0;
 static DWORD inlineDesktopPid=0;
 
+static bool inlineFocusBelongs(HWND native,HWND foreground,HWND keyboardFocus) {
+    return native && (native==foreground || GetAncestor(native,GA_ROOT)==foreground ||
+        (keyboardFocus && (native==keyboardFocus || IsChild(native,keyboardFocus))));
+}
+
 struct InlineSnapshot {
     HWND target=nullptr;
     std::wstring token,key,contextKey;
@@ -34,6 +39,9 @@ static bool hangulCharacter(wchar_t c) {
         (c>=0x1100 && c<=0x11ff) || c==L'-' || c==L'ー';
 }
 static bool uiaInlineSnapshot(IUIAutomation* automation,InlineSnapshot& result) {
+    if(result.range){result.range->Release();result.range=nullptr;}
+    if(result.element){result.element->Release();result.element=nullptr;}
+    result.native=false;result.ia2.reset();result.selected=false;
     if(!automation){result.reason=15;return false;}
     result.target=GetForegroundWindow();
     DWORD pid=0;GetWindowThreadProcessId(result.target,&pid);
@@ -46,9 +54,15 @@ static bool uiaInlineSnapshot(IUIAutomation* automation,InlineSnapshot& result) 
         // Verify UIA ancestry instead of rejecting every such input field.
         IUIAutomationTreeWalker* walker=nullptr;automation->get_RawViewWalker(&walker);
         IUIAutomationElement* ancestor=element;ancestor->AddRef();bool belongs=false;
+        GUITHREADINFO foregroundFocus={sizeof foregroundFocus};
+        GetGUIThreadInfo(0,&foregroundFocus);
         for(int depth=0;walker && ancestor && depth<32;depth++) {
             UIA_HWND native=nullptr;ancestor->get_CurrentNativeWindowHandle(&native);
-            if((HWND)native==result.target || (native && GetAncestor((HWND)native,GA_ROOT)==result.target)) {belongs=true;break;}
+            const HWND handle=(HWND)native;
+            // Shell search can host its focused XAML input in a separate root
+            // and process. Trust the foreground queue's actual keyboard focus,
+            // never a process name or an arbitrary visible search window.
+            if(inlineFocusBelongs(handle,result.target,foregroundFocus.hwndFocus)) {belongs=true;break;}
             IUIAutomationElement* parent=nullptr;walker->GetParentElement(ancestor,&parent);
             ancestor->Release();ancestor=parent;
         }
@@ -242,13 +256,18 @@ static bool ia2InlineSnapshot(InlineSnapshot& result) {
     if(!focused)return false;
     auto snapshot=std::make_shared<Ia2Snapshot>();
     bool valid=readIa2Object(focused,*snapshot);focused->Release();
+    if(!valid && snapshot->stale) {
+        clearIa2FocusCache();focused=focusedMsaa(result.target);
+        snapshot=std::make_shared<Ia2Snapshot>();
+        if(focused){valid=readIa2Object(focused,*snapshot);focused->Release();}
+    }
     if(snapshot->blocked)result.blocked=true;
     if(!valid)return false;
     if(GetForegroundWindow()!=result.target)return false;
     result.ia2=snapshot;result.selected=snapshot->selected;result.token=snapshot->token;result.caret=snapshot->caret;
     result.backend="msaa-ia2";result.reason=0;
     result.contextKey=L"ia2:"+std::to_wstring((ULONG_PTR)result.target)+L":"+
-        std::to_wstring((ULONG_PTR)snapshot->identity)+L":"+std::to_wstring(snapshot->end)+L":"+
+        ia2IdentityKey(*snapshot)+L":"+std::to_wstring(snapshot->end)+L":"+
         std::to_wstring(snapshot->length)+L"|"+snapshot->before+L"|"+snapshot->after;
     result.key=result.contextKey+L"|"+std::to_wstring(result.caret.left)+L","+std::to_wstring(result.caret.bottom);
     return true;
@@ -257,19 +276,29 @@ static bool inlineSnapshot(IUIAutomation* automation,InlineSnapshot& result) {
     result.target=GetForegroundWindow();DWORD pid=0;
     GetWindowThreadProcessId(result.target,&pid);
     if(!pid || pid==GetCurrentProcessId() || pid==inlineOwnerPid || pid==inlineDesktopPid) {result.reason=1;return false;}
+    GUITHREADINFO focused={sizeof focused};
+    HWND control=GetGUIThreadInfo(0,&focused)?focused.hwndFocus:nullptr;
+    wchar_t controlClass[128]={};if(control)GetClassNameW(control,controlClass,128);
+    const bool nativeClass=control && nativeEditClass(control);
+    const auto denied=[&]() {
+        if(!nativeClass)return false;
+        DWORD_PTR password=0;
+        return !IsWindowEnabled(control) || (GetWindowLongPtrW(control,GWL_STYLE)&(ES_PASSWORD|ES_READONLY)) ||
+            (editMessage(control,EM_GETPASSWORDCHAR,0,0,password) && password);
+    };
+    // RichEdit can change its Win32 caret/paragraph representation during an
+    // IME composition. Its text provider gives a stable range throughout it.
+    if(nativeClass && _wcsicmp(controlClass,L"Edit")) {
+        if(denied()){result.blocked=true;result.reason=7;return false;}
+        if(uiaInlineSnapshot(automation,result))return true;
+        if(result.blocked)return false;
+    }
     // Standard native controls expose authoritative password/read-only/selection
     // state directly. Avoid repeated cross-process COM round trips for them.
     if(nativeInlineSnapshot(automation,result))return true;
-    GUITHREADINFO info={sizeof info};
-    if(GetGUIThreadInfo(0,&info) && info.hwndFocus && GetAncestor(info.hwndFocus,GA_ROOT)==result.target) {
-        wchar_t name[128]={};GetClassNameW(info.hwndFocus,name,128);
-        if(!result.nativeTextValid && !_wcsicmp(name,L"Edit") && IsWindowUnicode(info.hwndFocus)) {
-            DWORD_PTR length=0;
-            if(!editMessage(info.hwndFocus,WM_GETTEXTLENGTH,0,0,length) || length<=60000) {
-                result.reason=14;return false; // native path already checked this control
-            }
-        }
-    }
+    // Failure to implement native edit messages is not evidence of a protected
+    // field. Shell/XAML edits may expose their authoritative state only in UIA.
+    if(denied()){result.blocked=true;result.reason=7;return false;}
     wchar_t windowClass[128]={};GetClassNameW(result.target,windowClass,128);
     bool gecko=!_wcsicmp(windowClass,L"MozillaWindowClass");
     if(gecko && ia2InlineSnapshot(result))return true;
@@ -369,7 +398,7 @@ static bool sameTypingAnchor(IUIAutomation* automation,const InlineSnapshot& bas
             base.edit.fullText.substr(base.edit.end)==next.edit.fullText.substr(next.edit.end);
     }
     if(base.ia2 || next.ia2) {
-        return base.ia2 && next.ia2 && base.ia2->identity && base.ia2->identity==next.ia2->identity &&
+        return base.ia2 && next.ia2 && sameIa2Identity(*base.ia2,*next.ia2) &&
             base.ia2->start==next.ia2->start && base.ia2->after==next.ia2->after;
     }
     BOOL same=FALSE;
@@ -402,7 +431,7 @@ struct CommitSpaceScope {
 };
 static bool refreshInlineSnapshot(IUIAutomation* automation,const InlineSnapshot& before,InlineSnapshot& after) {
     after.target=GetForegroundWindow();if(after.target!=before.target)return false;
-    if(before.native)return nativeInlineSnapshot(automation,after);
+    if(before.native)return nativeInlineSnapshot(automation,after) && after.native;
     if(before.ia2)return ia2InlineSnapshot(after);
     return uiaInlineSnapshot(automation,after);
 }
@@ -436,16 +465,40 @@ static bool typingModifierDown() {
     return ((GetAsyncKeyState(VK_CONTROL)|GetAsyncKeyState(VK_MENU)|
              GetAsyncKeyState(VK_LWIN)|GetAsyncKeyState(VK_RWIN)) & 0x8000)!=0;
 }
+#ifdef LEXIFT_TEST_INJECTED_INPUT
+static bool fixtureTypingInput() {
+    static HWND fixture=[](){wchar_t value[32]={};GetEnvironmentVariableW(L"LEXIFT_TEST_TARGET_HWND",value,32);return (HWND)(ULONG_PTR)wcstoull(value,nullptr,10);}();
+    return fixture && GetForegroundWindow()==fixture;
+}
+#endif
 static LRESULT CALLBACK observeTypingKey(int code,WPARAM message,LPARAM data) {
     const LRESULT result=CallNextHookEx(nullptr,code,message,data);
+#ifdef LEXIFT_TEST_INJECTED_INPUT
+    if(code==HC_ACTION && (message==WM_KEYDOWN || message==WM_SYSKEYDOWN) && fixtureTypingInput()) {
+        const auto& key=*reinterpret_cast<const KBDLLHOOKSTRUCT*>(data);
+        fprintf(stderr,"{\"vk\":%lu,\"scan\":%lu,\"flags\":%lu,\"consumed\":%lld,\"modified\":%s,\"boundary\":%u,\"strokes\":%u}\n",key.vkCode,key.scanCode,key.flags,(long long)result,typingModifierDown()?"true":"false",typingBoundary(),(unsigned)typingState.load());fflush(stderr);
+    }
+#endif
     // The navigation hook consumes candidate selection keys. They must not
     // invalidate the reading just before its replacement request arrives.
     if(!result && code==HC_ACTION && (message==WM_KEYDOWN || message==WM_SYSKEYDOWN)) {
         const auto& key=*reinterpret_cast<const KBDLLHOOKSTRUCT*>(data);
+        bool injected=(key.flags&LLKHF_INJECTED)!=0;
+#ifdef LEXIFT_TEST_INJECTED_INPUT
+        // Compiled only into the separate test reader. Delivery builds never
+        // trust injected input. The test reader accepts it in one fixture HWND.
+        bool fixtureInput=fixtureTypingInput();
+#else
+        const bool fixtureInput=false;
+#endif
         if(!(inlineCommitSpace && (key.flags&LLKHF_INJECTED))) {
             const DWORD vk=key.vkCode;
-            if(typingModifierDown() || (key.flags&LLKHF_INJECTED))resetTyping();
-            else if((vk>='A' && vk<='Z') || vk==VK_OEM_MINUS || vk==VK_SUBTRACT) {
+            if(typingModifierDown() || (injected && !fixtureInput))resetTyping();
+            else if((vk>='A' && vk<='Z') || vk==VK_OEM_MINUS || vk==VK_SUBTRACT || (inlineRoman && vk==VK_OEM_7)
+#ifdef LEXIFT_TEST_INJECTED_INPUT
+                    || (fixtureInput && vk==VK_PACKET)
+#endif
+                    ) {
                 lastTypingStroke=GetTickCount64();
                 typingState.fetch_add(1);
             } else if(vk!=VK_SHIFT && vk!=VK_LSHIFT && vk!=VK_RSHIFT && vk!=VK_BACK)resetTyping();
@@ -517,7 +570,11 @@ static void CALLBACK inlineChanged(HWINEVENTHOOK,DWORD event,HWND window,LONG ob
     ia2FocusDirty=true;
     if(window!=lastFocusEventWindow || object!=lastFocusEventObject || child!=lastFocusEventChild) {
         lastFocusEventWindow=window;lastFocusEventObject=object;lastFocusEventChild=child;
-        resetTyping();
+        // Gecko can deliver the initial focus event after the first syllable.
+        // The next snapshot validates the actual editable identity and context
+        // with sameTypingAnchor. Physical navigation still resets typing in
+        // the key/mouse observer; a delayed accessibility event must not erase
+        // that already-observed input.
     }
 }
 static std::string kanaAlternativesJson(const reading::Result& reading) {
@@ -530,11 +587,11 @@ static int runInlineWatcher(DWORD ownerPid=0) {
     wchar_t desktopPid[16]={};
     const DWORD pidLength=GetEnvironmentVariableW(L"LEXIFT_DESKTOP_PID",desktopPid,16);
     if(pidLength && pidLength<16)inlineDesktopPid=(DWORD)wcstoul(desktopPid,nullptr,10);
-    inlineObserveEmpty=!inlineRoman;
+    inlineObserveEmpty=inlineProtectTyping;
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     HRESULT initialized=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
     TypingObserver observer;
-    if(!inlineRoman && !observer.start()) {
+    if(inlineProtectTyping && !observer.start()) {
         if(SUCCEEDED(initialized))CoUninitialize();
         return 5;
     }
@@ -565,8 +622,17 @@ static int runInlineWatcher(DWORD ownerPid=0) {
         if(now-heartbeat>=1000){printf("{\"event\":\"heartbeat\",\"uia\":%s}\n",automation?"true":"false");fflush(stdout);heartbeat=now;}
         auto observed=std::make_shared<InlineSnapshot>();
         InlineSnapshot& snapshot=*observed;
-        bool valid=!paused && inlineSnapshot(automation,snapshot);
-        if(!inlineRoman) {
+        bool fixtureAllowed=true;
+#ifdef LEXIFT_TEST_INJECTED_INPUT
+        fixtureAllowed=fixtureTypingInput();
+#endif
+        // Keep one provider for an uninterrupted typing context. Switching to
+        // a different provider mid-composition used to adopt the typed phrase
+        // as a new baseline and silently discard every subsequent candidate.
+        const bool pinned=inlineProtectTyping && baseline && baseline->target==GetForegroundWindow() && boundary==typingBoundary();
+        bool valid=!paused && fixtureAllowed && (pinned?refreshInlineSnapshot(automation,*baseline,snapshot):inlineSnapshot(automation,snapshot));
+        const char* tracking=valid?"observed":"unreadable";
+        if(inlineProtectTyping) {
             const auto inputState=typingState.load();
             const auto currentBoundary=(unsigned)(inputState>>32);
             const auto strokes=(unsigned)inputState;
@@ -574,9 +640,8 @@ static int runInlineWatcher(DWORD ownerPid=0) {
                 boundary=currentBoundary;baseline.reset();observations.clear();
             }
             const auto raw=snapshot.token;
-            const bool recent=raw==lastRawToken || GetTickCount64()-lastTypingStroke<=500;
             const bool anchored=valid && baseline && !typingModifierDown() &&
-                strokes>baselineStrokes && recent && raw.size()>=baseline->token.size() &&
+                strokes>baselineStrokes && raw.size()>=baseline->token.size() &&
                 raw.size()-baseline->token.size()<=strokes-baselineStrokes &&
                 raw.compare(0,baseline->token.size(),baseline->token)==0 &&
                 sameTypingAnchor(automation,*baseline,snapshot) && boundary==typingBoundary();
@@ -584,25 +649,29 @@ static int runInlineWatcher(DWORD ownerPid=0) {
                 // A hardware key reaches the hook before its IME text is
                 // visible. Keep the pre-key baseline until the text arrives.
                 valid=false;
+                tracking=snapshot.selected?"selection":"waiting-text";
                 lastRawToken=raw;
             } else if(anchored && restrictInlineSuffix(snapshot,baseline->token)) {
+                tracking="typing";
                 lastRawToken=raw;
             } else if(!valid && baseline && !paused && !snapshot.blocked &&
                       snapshot.target==baseline->target && !typingModifierDown() &&
-                      boundary==typingBoundary() && GetTickCount64()-lastTypingStroke<=500) {
+                      boundary==typingBoundary()) {
                 // UIA can briefly lose its text range while the IME commits a
                 // syllable. Do not reclassify the whole typed phrase as old text.
                 // No candidate or replacement is allowed from this invalid read.
                 // The next valid read must pass the original anchor checks.
                 valid=false;
+                tracking="transient";
             } else {
                 baseline=valid?observed:nullptr;
                 baselineStrokes=strokes;
                 lastRawToken=raw;
                 valid=false;
+                tracking=baseline?"baseline":"unreadable";
             }
         }
-        std::wstring currentKey=valid?snapshot.key:L"invalid:"+std::to_wstring((ULONG_PTR)snapshot.target)+L":"+std::to_wstring(snapshot.reason);
+        std::wstring currentKey=valid?snapshot.key:L"invalid:"+std::to_wstring((ULONG_PTR)snapshot.target)+L":"+std::to_wstring(snapshot.reason)+L":"+std::wstring(tracking,tracking+strlen(tracking));
         if(currentKey!=previousKey) {
             // Geometry can settle after a long Korean composition. Preserve
             // only uninterrupted observations of the exact same text/range.
@@ -614,6 +683,8 @@ static int runInlineWatcher(DWORD ownerPid=0) {
             }
             auto preview=valid && !inlineRoman?reading::convert(snapshot.token):reading::Result{};
             printf("{\"event\":\"input\",\"serial\":%u,\"hwnd\":%llu,\"source\":%s,\"kana\":%s,\"kana_variants\":%s,\"x\":%ld,\"y\":%ld,\"caret_height\":%ld,\"reason\":%d,\"backend\":\"%s\"}\n",serial,(unsigned long long)(ULONG_PTR)snapshot.target,json(valid?snapshot.token:L"").c_str(),json(preview.kana).c_str(),kanaAlternativesJson(preview).c_str(),snapshot.caret.left,snapshot.caret.bottom,snapshot.caret.bottom-snapshot.caret.top,snapshot.reason,snapshot.backend);
+            fflush(stdout);
+            printf("{\"event\":\"input-state\",\"hwnd\":%llu,\"backend\":\"%s\",\"reason\":%d,\"tracking\":\"%s\",\"source_length\":%zu,\"strokes\":%u}\n",(unsigned long long)(ULONG_PTR)snapshot.target,snapshot.backend,snapshot.reason,tracking,snapshot.token.size(),(unsigned)typingState.load());
             fflush(stdout);
         }
         DWORD available=0;
@@ -641,18 +712,18 @@ static int runInlineWatcher(DWORD ownerPid=0) {
                     auto captured=expected!=observations.end()?expected->second:nullptr;
                     const auto commitInputState=typingState.load();
                     bool success=!replacement.empty() && valid && captured &&
-                        (inlineRoman || (boundary==(unsigned)(commitInputState>>32) && !typingModifierDown())) &&
+                        (!inlineProtectTyping || (boundary==(unsigned)(commitInputState>>32) && !typingModifierDown())) &&
                         refreshInlineSnapshot(automation,*captured,fresh) &&
                         restrictInlineSuffix(fresh,captured->protectedText) && sameInlineLocation(automation,*captured,fresh) &&
-                        (inlineRoman || commitInputState==typingState.load());
+                        (!inlineProtectTyping || commitInputState==typingState.load());
                     observations.clear();previousKey.clear();valid=false;
                     if(success) {
                         CommitSpaceScope probe;
                         auto settled=settleInlineComposition(automation,fresh,deadline);
                         const InlineSnapshot* selected=settled.get();
-                        success=selected && (inlineRoman || commitInputState==typingState.load()) &&
+                        success=selected && (!inlineProtectTyping || commitInputState==typingState.load()) &&
                             prepareInlineReplacement(automation,*selected,deadline) &&
-                            (inlineRoman || commitInputState==typingState.load()) &&
+                            (!inlineProtectTyping || commitInputState==typingState.load()) &&
                             GetForegroundWindow()==fresh.target && GetTickCount64()<deadline;
                         if(success) {
                             HWND direct=fresh.native&&!fresh.edit.scintilla?fresh.edit.control:nullptr;
