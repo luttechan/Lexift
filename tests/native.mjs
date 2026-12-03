@@ -42,7 +42,7 @@ try {
   };
   const state=await rpc('get_state');assert(state.connected&&state.diagnostic&&!state.running);
   const checks=['Real Tauri IPC connected to frozen engine','Diagnostic mode installs no global keyboard hooks'];
-  assert.equal(state.version,'1.4.0');
+  assert.equal(state.version,'1.4.1');
   assert.deepEqual(state.shortcuts.ja,{mode:'caps',key:'J'});
   checks.push('Frozen engine uses the new Caps J Japanese default');
   await page.screenshot({path:join(root,`verification/native-${target}-dashboard.png`)});
@@ -187,9 +187,19 @@ try {
   await memoryLevel(page,1);
   checks.push('Inactive main window uses low memory without suspending its renderer');
   checks.push('Native window minimize command works');
-  const report={passed:true,target,firstReadyMs,checks,diagnostic:true,externalInputSent:false};await writeFile(join(root,`verification/native-${target}.json`),JSON.stringify(report,null,2));console.log(JSON.stringify(report));
-  await page.evaluate(()=>window.__TAURI_INTERNALS__.invoke('quit_app')).catch(()=>{});
+  await rpc('tray_action',{name:'main'});
+  await page.locator('.window-power').click();
+  await page.getByRole('dialog').waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(child.exitCode,null);
+  await page.locator('.window-power').click();
+  await page.getByRole('dialog').getByRole('button',{name:'종료',exact:true}).click().catch(error=>{
+    if(!String(error).includes('closed'))throw error;
+  });
   if(child.exitCode===null)await Promise.race([new Promise(done=>child.once('exit',done)),new Promise((_,reject)=>setTimeout(()=>reject(Error('Desktop did not exit')),10000))]);
+  assert.equal(child.exitCode,0);
+  checks.push('The power button cancels safely and exits the actual app after confirmation');
+  const report={passed:true,target,firstReadyMs,checks,diagnostic:true,externalInputSent:false};await writeFile(join(root,`verification/native-${target}.json`),JSON.stringify(report,null,2));console.log(JSON.stringify(report));
 } finally {
   if(browser)await browser.close().catch(()=>{});
   if(child.exitCode===null)child.kill();

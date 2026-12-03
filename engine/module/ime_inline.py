@@ -555,7 +555,7 @@ class InlineMode(QObject):
             self.visibility_changed.emit(False)
         self._shown_identity=identity
         next_frame=dict(
-            visible=True,revision=self.desktop_revision+1,source=self.snapshot['source'],
+            visible=True,revision=self.desktop_revision+1,source=self.snapshot['source'],language=self.language,
             readings=[' / '.join(alternatives.get(data['candidates'][n],[])) or
                       (readings[n] if n<len(readings) else data['kana']) for n in indices],
             values=values,row=row,hwnd=self.snapshot['hwnd'],serial=self.snapshot['serial'],

@@ -8,6 +8,7 @@ type PopupFrame = {
   revision: number;
   generation?: number;
   nativeVisible?: boolean;
+  language?: string;
   source?: string;
   values?: string[];
   readings?: string[];
@@ -19,7 +20,7 @@ type PopupFrame = {
 };
 
 const sample: PopupFrame = {
-  visible: true, revision: 1, source: '와타시', values: ['私','わたし','ワタシ','わたくし'], // i18n-sample
+  visible: true, revision: 1, language: 'ja', source: '와타시', values: ['私','わたし','ワタシ','わたくし'], // i18n-sample
   readings: ['わたし','わたし','ワタシ','わたくし'], row: 0, hint: '1–9 / 0 확정 / ↑↓ 이동 / Space / Enter',
 };
 const noticeSample: PopupFrame = {
@@ -82,10 +83,11 @@ export function Popup({candidate}:{candidate:boolean}) {
       <div key={frame.revision} className="notice-popup" role="status">{content}</div>;
   }
 
+  const candidateLanguage=frame.language==='ja'?'ja':undefined;
   return <section className="candidate-popup" aria-label="Lexift">
     <header>
       <span className="candidate-brand"><img src="/lexift-mark.svg" width="18" height="18" alt="Lexift"/></span>
-      <div className="candidate-reading" title={frame.source}>{frame.source} <span>→</span> {frame.readings?.[frame.row??0]}</div>
+      <div className="candidate-reading" title={frame.source}>{frame.source} <span className="reading-arrow">→</span> <span lang={candidateLanguage}>{frame.readings?.[frame.row??0]}</span></div>
     </header>
     <div className="candidate-list" role="listbox">
       {frame.values?.map((value,index)=><button
@@ -100,7 +102,7 @@ export function Popup({candidate}:{candidate:boolean}) {
           if(native)void host('engine_command',{action:'candidate_pick',payload:{row:index,revision:frame.revision}}).catch(()=>{});
           else setFrame({...frame,row:index});
         }}>
-        {index<10?<kbd>{index===9?'0':index+1}</kbd>:<span className="candidate-key-spacer" aria-hidden="true"/>}<span>{value}</span>
+        {index<10?<kbd>{index===9?'0':index+1}</kbd>:<span className="candidate-key-spacer" aria-hidden="true"/>}<span lang={candidateLanguage}>{value}</span>
       </button>)}
     </div>
     <footer>{frame.hint}</footer>

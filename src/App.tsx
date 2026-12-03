@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { listen } from '@tauri-apps/api/event';
-import { ArrowDown, ArrowUp, ArrowUpRight, Bell, BookOpen, Check, ChevronRight, Download, Globe2, Info, Keyboard, LayoutDashboard, LoaderCircle, Minus, Plus, Power, Settings2, Square, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Bell, BookOpen, Check, ChevronRight, Download, Globe2, Info, Keyboard, Languages, LayoutDashboard, LoaderCircle, Minus, Plus, Power, RotateCcw, Settings2, Square, Trash2, X } from 'lucide-react';
+import { About, Credits, type Release, type UpdateStatus } from './About';
 import { bindingLabel, command, host, native, preview } from './bridge';
 import { I18n, useT } from './i18n';
 import { Selector } from './Selector';
@@ -44,7 +45,11 @@ function Desktop({changeLocale}:{changeLocale:(value:string)=>void}) {
   const [state,setState]=useState<Snapshot|null>(null);const [page,setPage]=useState<Page>('dashboard');
   const content=useRef<HTMLElement>(null);
   useEffect(()=>{if(content.current)content.current.scrollTop=0},[page]);
-  const [update,setUpdate]=useState<{version:string;available:boolean;installable:boolean}|null>(null);
+  const [release,setRelease]=useState<Release|null>(null);
+  const [updateStatus,setUpdateStatus]=useState<UpdateStatus>('idle');
+  const [downloadPercent,setDownloadPercent]=useState(0);
+  const [trayUpdate,setTrayUpdate]=useState(0);
+  const updateInProgress=useRef(false);
   const updateChecked=useRef(false);
   const [busy,setBusy]=useState(false);const [error,setError]=useState('');const [notice,setNotice]=useState('');
   const [confirmation,setConfirmation]=useState<'quit'|'reset'|null>(null);const [languageChoice,setLanguageChoice]=useState('');
@@ -72,7 +77,16 @@ function Desktop({changeLocale}:{changeLocale:(value:string)=>void}) {
           }),
           listen<string>('engine-error',event=>{if(!disposed){setError(event.payload);void host('ui_ready')}}),
           listen<{message:string}>('engine-notice',event=>{if(!disposed)setNotice(event.payload.message)}),
-          listen<{page:number}>('engine-navigate',event=>{if(!disposed)setPage((['dashboard','slots','settings','about','dictionary'] as Page[])[event.payload.page]||'dashboard')}),
+          listen<{page:number;update?:boolean}>('engine-navigate',event=>{
+            if(disposed)return;
+            setPage((['dashboard','slots','settings','about','dictionary'] as Page[])[event.payload.page]||'dashboard');
+            if(event.payload.update)setTrayUpdate(value=>value+1);
+          }),
+          listen<{percent:number}>('engine-update-progress',event=>{
+            if(disposed || !updateInProgress.current)return;
+            setDownloadPercent(event.payload.percent);
+            setUpdateStatus(event.payload.percent===100?'installing':'downloading');
+          }),
           listen('engine-confirm-quit',()=>{if(!disposed)setConfirmation('quit')}),
         ]);
         if(disposed){unlisten.forEach(fn=>fn());return}cleanup.push(...unlisten);
@@ -83,15 +97,32 @@ function Desktop({changeLocale}:{changeLocale:(value:string)=>void}) {
   useEffect(()=>{if(state){changeLocale(state.language);if(state.error)setError(state.error)}},[state?.language,state?.error,changeLocale]);
   useEffect(()=>{if(!splash&&state&&!initialReady.current&&(state.status==='ready'||state.status==='error')){initialReady.current=true;void host('ui_ready',{show:state.firstRun||state.general.showDashboard||state.diagnostic})}},[state?.status,splash]);
   useEffect(()=>{if(!notice)return;const timer=setTimeout(()=>setNotice(''),6000);return()=>clearTimeout(timer)},[notice]);
-  const checkUpdate=async(manual=false)=>{
-    if(!native)return;
-    if(manual)setBusy(true);
-    try{const result=await host('engine_command',{action:'check_update',payload:{}}) as {version:string;available:boolean;installable:boolean};setUpdate(result);if(manual&&!result.available)setNotice(t('최신 버전입니다.'))}
-    catch(problem){if(manual)setNotice(String(problem))}
-    finally{if(manual)setBusy(false)}
-  };
-  useEffect(()=>{if(!splash&&state?.connected&&!state.diagnostic&&!updateChecked.current){updateChecked.current=true;void checkUpdate()}},[state?.connected,splash]);
-  const installUpdate=async()=>{setBusy(true);setNotice(t('업데이트를 다운로드하고 있습니다.'));try{await host('install_update')}catch(problem){setNotice(t(String(problem)));setBusy(false)}};
+  useEffect(()=>{
+    if(splash||!state?.connected||state.diagnostic||updateChecked.current)return;
+    updateChecked.current=true;
+    void host('engine_command',{action:'check_update',payload:{}}).then(result=>{
+      if(!updateInProgress.current)setRelease(result as Release);
+    }).catch(()=>{});
+  },[state?.connected,state?.diagnostic,splash]);
+  const installUpdate=useCallback(async()=>{
+    if(!native || updateInProgress.current)return;
+    updateInProgress.current=true;
+    setPage('about');
+    setDownloadPercent(0);
+    setUpdateStatus('checking');
+    try {
+      const result=await host('install_update') as Release;
+      if(!result.available) {
+        setRelease(result);
+        setUpdateStatus('current');
+      }
+    } catch {
+      setUpdateStatus('failed');
+    } finally {
+      updateInProgress.current=false;
+    }
+  },[]);
+  useEffect(()=>{if(trayUpdate>0)void installUpdate()},[trayUpdate,installUpdate]);
   const run:Run=async(action,payload={})=>{
     if(busy)return false;
     const observed=stateUpdates.current;
@@ -105,13 +136,33 @@ function Desktop({changeLocale}:{changeLocale:(value:string)=>void}) {
     finally {setBusy(false)}
   };
   const external=(destination:string)=>void host('open_external',{destination}).catch(problem=>setNotice(String(problem)));
-  const installable=!!update?.installable;
-  const updateAction=()=>{if(installable)void installUpdate();else external('releases')};
   if(splash||!state)return <Splash error={error} retry={()=>void boot(true)}/>;
   const status=state.diagnostic?'진단 모드':error||state.status==='error'?'연결 오류':!state.enabled?'일시 정지':state.firstRun?'입력 언어 등록 필요':state.running?'사용 준비 완료':state.status==='starting'?'연결 중':'입력 기능 중지';
+  const menu=(items:typeof navigation[number][])=>items.map(([target,label,Icon])=>{
+    const active=page===target||(target==='about'&&page==='credits');
+    return <button key={target} className={active?'active':''} aria-current={active?'page':undefined} aria-label={t(label)} title={t(label)} onClick={()=>setPage(target)}>
+      <Icon size={18}/><span>{t(label)}</span>
+    </button>;
+  });
   return <div className="app-shell">
-    <aside className="sidebar"><div className="sidebar-brand" data-tauri-drag-region><span className="brand-version">v{state.version}</span><img src="/lexift-mark.svg" alt="" draggable={false}/><strong>Lexift</strong></div><nav aria-label={t('메뉴')}>{navigation.map(([target,label,Icon])=><button key={target} className={page===target?'active':''} aria-current={page===target?'page':undefined} aria-label={t(label)} title={t(label)} onClick={()=>setPage(target)}><Icon size={19}/><span>{t(label)}</span></button>)}</nav><div className="sidebar-bottom">{update?.available&&<button className="update-available" disabled={busy} onClick={updateAction}><Download size={15}/>{update.version}</button>}<span className={`connection-dot ${state.running?'ready':''}`}/>{preview?t('미리보기'):t(status)}</div></aside>
-    <div className="workspace"><header className="titlebar" data-tauri-drag-region><span className="breadcrumb" data-tauri-drag-region></span><div className="window-actions"><button aria-label={t('최소화')} onClick={()=>void host('window_action',{action:'minimize'})}><Minus size={16}/></button><button aria-label={t('최대화')} onClick={()=>void host('window_action',{action:'maximize'})}><Square size={12}/></button><button aria-label={t('알림 영역으로 닫기')} onClick={()=>void host('window_action',{action:'close'})}><X size={17}/></button></div></header>
+    <aside className="sidebar">
+      <div className="sidebar-brand" data-tauri-drag-region><span className="brand-version">v{state.version}</span><img src="/lexift-mark.svg" alt="" draggable={false}/><strong>Lexift</strong></div>
+      <nav className="main-nav" aria-label={t('메뉴')}>{menu(navigation.slice(0,4))}</nav>
+      <div className="sidebar-bottom">
+        <nav aria-label={t('일반 설정')}>{menu(navigation.slice(4))}</nav>
+        {release?.available&&<button className="update-available" disabled={updateStatus==='checking'||updateStatus==='downloading'||updateStatus==='installing'} onClick={()=>void installUpdate()} title={t('업데이트 확인')}><Download size={15}/>v{release.version}</button>}
+        <div className="connection-status"><span className={`connection-dot ${state.running?'ready':''}`}/>{preview?t('미리보기'):t(status)}</div>
+      </div>
+    </aside>
+    <div className="workspace">
+      <header className="titlebar" data-tauri-drag-region>
+        <div className="window-actions">
+          <button className="window-power" aria-label={t('종료')} title={t('종료')} onClick={()=>setConfirmation('quit')}><Power size={16}/></button>
+          <button aria-label={t('최소화')} onClick={()=>void host('window_action',{action:'minimize'})}><Minus size={16}/></button>
+          <button aria-label={t('최대화')} onClick={()=>void host('window_action',{action:'maximize'})}><Square size={12}/></button>
+          <button aria-label={t('알림 영역으로 닫기')} onClick={()=>void host('window_action',{action:'close'})}><X size={17}/></button>
+        </div>
+      </header>
       <main className="main-content" ref={content}>
         {preview&&<div className="preview-banner">{t('미리보기에서는 실제 설정을 변경하지 않습니다.')}</div>}
         {error&&<div className="error-banner" role="alert"><span>{t(error)}</span><button onClick={()=>void boot(true)}>{t('다시 연결')}</button></div>}
@@ -134,8 +185,28 @@ function Desktop({changeLocale}:{changeLocale:(value:string)=>void}) {
         <div hidden={page!=='slots'}><Slots key={`slots-${resetKey}`} state={state} run={run} busy={busy}/></div>
         <div hidden={page!=='shortcuts'}><Shortcuts key={`keys-${resetKey}`} state={state} run={run} busy={busy}/></div>
         <div hidden={page!=='dictionary'}><Dictionary key={`dict-${resetKey}`} state={state} run={run} busy={busy}/></div>
-        <div hidden={page!=='settings'}><Heading title={t('일반 설정')}/><section className="panel settings-panel"><h2>{t('실행')}</h2>{([['showDashboard','실행할 때 메인 창 표시'],['autoStart','Windows 로그인 시 자동 실행']] as const).map(([key,label])=><Setting key={key} label={t(label)} checked={state.general[key]} disabled={busy} change={value=>void run('set_general',{[key]:value})}/>)}</section><section className="panel settings-panel"><h2>{t('알림')}</h2>{([['startNotice','시작 알림 표시'],['sound','알림음 재생'],['capsNotice','Caps Lock 상태 알림']] as const).map(([key,label])=><Setting key={key} label={t(label)} checked={state.general[key]} disabled={busy} change={value=>void run('set_general',{[key]:value})}/>)}</section><section className="panel"><div className="setting-row"><h2>{t('표시 언어')}</h2><Select value={state.language} label={t('표시 언어')} disabled={busy} onChange={setLanguageChoice}>{state.languages.map(item=><option key={item.value} value={item.value}>{item.label}</option>)}</Select></div></section><section className="panel danger-panel"><div><h2>{t('기본값')}</h2><p>{t('단축키, 입력 언어와 사전을 초기화합니다.')}</p></div><Button secondary disabled={busy} onClick={()=>setConfirmation('reset')}>{t('기본값')}</Button></section></div>
-        <div hidden={page!=='about'}><Heading title={t('프로그램 정보')}/><section className="about-brand panel"><img src="/lexift-mark.svg" width="64" height="64" alt=""/><div><h2>Lexift</h2><span>v{state.version}</span></div></section><section className="panel credit-panel"><h2>{t('고마운 분')}</h2><div className="setting-row"><span>Translation (JP) & QA</span><strong>루노</strong></div><p className="muted">© 2026 Lutté Laurent</p></section><div className="link-grid">{[['manual','사용설명서'],['github','GitHub'],['paypal','개발 후원']].map(([destination,label])=><button key={destination} onClick={()=>external(destination)}>{t(label)}<ArrowUpRight size={18}/></button>)}</div><div className="about-bottom">{update?.available&&<Button disabled={busy} onClick={updateAction}>{t(installable?'업데이트 및 재시작':'다운로드')} ({update.version})</Button>}<Button secondary disabled={busy} onClick={()=>void checkUpdate(true)}>{t('업데이트 확인')}</Button><button className="quit-link" onClick={()=>setConfirmation('quit')}>{t('종료')}</button></div></div>
+        {page==='settings'&&<div>
+          <Heading title={t('일반 설정')}/>
+          {([
+            ['실행',Power,[['showDashboard','실행할 때 메인 창 표시'],['autoStart','Windows 로그인 시 자동 실행']]],
+            ['알림',Bell,[['startNotice','시작 알림 표시'],['sound','알림음 재생'],['capsNotice','Caps Lock 상태 알림']]],
+          ] as const).map(([title,Icon,rows])=><section className="panel settings-panel" key={title}>
+            <h2 className="group-heading"><Icon size={17}/>{t(title)}</h2>
+            {rows.map(([key,label])=><Setting key={key} label={t(label)} checked={state.general[key]} disabled={busy} change={value=>void run('set_general',{[key]:value})}/>)}
+          </section>)}
+          <section className="panel settings-panel">
+            <div className="setting-row"><h2 className="group-heading"><Languages size={17}/>{t('표시 언어')}</h2>
+              <Select value={state.language} label={t('표시 언어')} disabled={busy} onChange={setLanguageChoice}>
+                {state.languages.map(item=><option key={item.value} value={item.value}>{item.label}</option>)}
+              </Select>
+            </div>
+            <div className="setting-row"><h2 className="group-heading"><RotateCcw size={17}/>{t('기본값')}</h2>
+              <Button secondary disabled={busy} onClick={()=>setConfirmation('reset')}>{t('기본값')}</Button>
+            </div>
+          </section>
+        </div>}
+        {page==='about'&&<div><About version={state.version} release={release} status={updateStatus} percent={downloadPercent} start={()=>void installUpdate()} external={external} credits={()=>setPage('credits')} disabled={!native||state.diagnostic}/></div>}
+        {page==='credits'&&<div><Credits version={state.version} back={()=>setPage('about')} external={external}/></div>}
       </main>
     </div>
     {notice&&<div className="toast" role="status"><Bell size={17} aria-hidden="true"/><span>{t(notice)}</span><button aria-label={t('알림 닫기')} onClick={()=>setNotice('')}><X size={16}/></button></div>}

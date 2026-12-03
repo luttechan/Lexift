@@ -12,4 +12,4 @@ export type Snapshot = {
   general: {showDashboard: boolean; startNotice: boolean; sound: boolean; autoStart: boolean; capsNotice:boolean};
   languages: {value: string; label: string}[]; translations: Record<string,string>;
 };
-export type Page = 'dashboard' | 'slots' | 'shortcuts' | 'dictionary' | 'settings' | 'about';
+export type Page = 'dashboard' | 'slots' | 'shortcuts' | 'dictionary' | 'settings' | 'about' | 'credits';

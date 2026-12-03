@@ -14,6 +14,10 @@ const browser=await chromium.launch({headless:true,executablePath:'C:/Program Fi
 const page=await browser.newPage({viewport:{width:1120,height:820}});const errors=[];page.on('pageerror',error=>errors.push(error.message));const checks=[];
 const check=(name,value)=>{assert(value,name);checks.push(name)};
 const button=name=>page.getByRole('button',{name,exact:true});
+const usesJapaneseFont=selector=>page.locator(selector).first().evaluate(async element=>{
+  const faces=await document.fonts.load('600 16px "Pretendard JP"','日本語あ漢');
+  return getComputedStyle(element).fontFamily.startsWith('"Pretendard JP"')&&faces.some(face=>face.status==='loaded');
+});
 async function capture(name){await page.mouse.move(0,0);await page.waitForTimeout(180);await page.screenshot({path:join(root,`verification/${name}.png`)})}
 async function contrast(selector){const value=await page.locator(selector).first().evaluate(element=>{
   const rgb=value=>(value.match(/[\d.]+/g)||[]).map(Number);const l=value=>{const c=rgb(value).slice(0,3).map(n=>{n/=255;return n<=.04045?n/12.92:((n+.055)/1.055)**2.4});return c[0]*.2126+c[1]*.7152+c[2]*.0722};
@@ -38,6 +42,13 @@ try{
     if(file==='dictionary')await contrast('.dictionary-row input');
     if(file==='settings'){await button('기본값').click();await contrast('.dialog h2');await contrast('.dialog .button:not(.secondary)');await capture('dialog-dark');await page.keyboard.press('Escape')}
   }
+  await button('크레딧').click();
+  check('Credits has its own detail page',await page.getByRole('heading',{name:'크레딧',exact:true}).isVisible());
+  check('Credits preserve the contributor and role',await page.locator('.credits').getByText('루노',{exact:true}).isVisible()
+    && await page.locator('.credits').getByText('일본어 번역 및 QA',{exact:true}).isVisible());
+  await capture('credits-dark');
+  await page.locator('.back-link').click();
+  check('Credits links back to About',await page.getByRole('heading',{name:'프로그램 정보',exact:true}).isVisible());
   let language='ko';
   const expectedConfirmation={
     ko:'표시 언어를 영어로 바꿀까요?',
@@ -50,6 +61,12 @@ try{
     ru:'Переключить интерфейс на немецкий?',
     de:'Die Anzeigesprache auf Koreanisch umstellen?',
   };
+  const scrollbars=async tool=>page.evaluate(selector=>{
+    const surface=getComputedStyle(document.querySelector(selector));
+    return [surface.scrollbarWidth,surface.scrollbarColor];
+  },tool);
+  check('Sidebar and main viewport share one scrollbar style',
+    JSON.stringify(await scrollbars('.sidebar'))===JSON.stringify(await scrollbars('.main-content')));
   for(const next of ['en','ja','zh_CN','zh_TW','fr','es','ru','de','ko']){
     await button(catalog[language]['일반 설정']).click();await page.getByRole('combobox').selectOption(next);await page.getByRole('dialog').waitFor();
     if(expectedConfirmation[language]){
@@ -60,6 +77,7 @@ try{
     await page.getByRole('dialog').getByRole('button',{name:catalog[language]['변경'],exact:true}).click();language=next;
     await button(catalog[language]['홈']).waitFor();await button(catalog[language]['홈']).click();
     check(`Localized heading ${language}`,await page.getByRole('heading',{name:catalog[language]['홈'],exact:true}).isVisible());
+    if(language==='ja')check('Japanese UI loads bundled Pretendard JP',await usesJapaneseFont('h1'));
     if(['en','ja','de'].includes(language))await capture(`home-${language}`);
     await page.setViewportSize({width:860,height:700});check(`No overflow in ${language}`,await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     await button(catalog[language]['단축키']).click();check(`Localized shortcut labels ${language}`,await page.getByRole('heading',{name:catalog[language]['한일 변환'],exact:true}).isVisible());
@@ -68,7 +86,17 @@ try{
     await page.setViewportSize({width:1120,height:820});
   }
   await page.setViewportSize({width:390,height:844});await button('홈').click();check('Compact viewport has no overflow',await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));await capture('home-compact');
-  await page.setViewportSize({width:680,height:300});await page.goto(url+'/?selector&preview=1');await page.locator('.selector-tile').first().waitFor();await page.locator('.selector-tile').nth(1).click();check('React selector renders and updates selection',await page.locator('.selector-tile').nth(1).getAttribute('aria-pressed')==='true');await capture('selector-dark');await page.emulateMedia({colorScheme:'light'});await capture('selector-light');
+  await page.setViewportSize({width:680,height:300});await page.goto(url+'/?selector&preview=1');await page.locator('.selector-tile').first().waitFor();await page.locator('.selector-tile').nth(1).click();check('React selector renders and updates selection',await page.locator('.selector-tile').nth(1).getAttribute('aria-pressed')==='true');
+  const selectorSurface=page.locator('.selector-shell');
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  check('Selector opens with a short animation and without a frame',
+    await selectorSurface.evaluate(el=>{const style=getComputedStyle(el);return style.animationName==='selector-enter'
+      && style.borderWidth==='0px' && getComputedStyle(document.body).backgroundColor==='rgba(0, 0, 0, 0)'}));
+  await page.emulateMedia({reducedMotion:'reduce'});
+  check('Selector respects reduced motion',await selectorSurface.evaluate(el=>getComputedStyle(el).animationName==='none'));
+  const selectorScrollbar=await scrollbars('.selector-shell');
+  check('Selector uses a thin themed scrollbar',selectorScrollbar[0]==='thin'&&selectorScrollbar[1]!=='auto');
+  await capture('selector-dark');await page.emulateMedia({colorScheme:'light'});await capture('selector-light');
   await page.setViewportSize({width:520,height:350});await page.goto(url+'/?splash&preview=1');await page.evaluate(()=>document.fonts.ready);check('Splash shows the new mark and wordmark',await page.locator('.splash-wordmark').textContent()==='Lexift'&&await page.locator('.splash-mark').evaluate(img=>img.naturalWidth>0));await capture('splash-light');await page.emulateMedia({colorScheme:'dark'});await capture('splash-dark');
   await page.setViewportSize({width:300,height:70});await page.goto(url+'/?notice-popup&preview=1');
   await page.locator('.notice-icon svg').waitFor();
@@ -80,8 +108,15 @@ try{
     check(`Notice window is transparent ${scheme}`,await page.evaluate(()=>getComputedStyle(document.body).backgroundColor==='rgba(0, 0, 0, 0)'));
   }
   await capture('notice-dark');
+  await page.setViewportSize({width:350,height:248});
+  await page.goto(url+'/?candidate&preview=1');
+  await page.locator('.candidate-row').first().waitFor();
+  check('Japanese candidate uses local Pretendard JP glyphs',await usesJapaneseFont('.candidate-row [lang="ja"]'));
+  check('Candidate list uses the same scrollbar as selector',
+    JSON.stringify(await scrollbars('.candidate-list'))===JSON.stringify(selectorScrollbar));
+  await capture('candidate-dark');
   await page.setViewportSize({width:1120,height:820});await page.goto(url+'/?preview=1');
-  check('Sidebar version reflects runtime version',await page.locator('.brand-version').textContent()==='v1.4.0');
+  check('Sidebar version reflects runtime version',await page.locator('.brand-version').textContent()==='v1.4.1');
   check('Version sits above logo without a badge',await page.locator('.sidebar-brand').evaluate(element=>{const version=element.querySelector('.brand-version'),logo=element.querySelector('img'),style=getComputedStyle(version);return style.borderTopWidth==='0px'&&style.backgroundColor==='rgba(0, 0, 0, 0)'&&version.getBoundingClientRect().bottom<=logo.getBoundingClientRect().top}));
   for(const scheme of ['light','dark']) {
     await page.emulateMedia({colorScheme:scheme});

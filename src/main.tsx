@@ -4,8 +4,12 @@ import { flushSync } from 'react-dom';
 import App from './App';
 import './styles.css';
 
-if (new URLSearchParams(location.search).has('notice-popup')) {
+const route = new URLSearchParams(location.search);
+if (route.has('notice-popup')) {
   document.documentElement.classList.add('notice-window');
+}
+if (route.has('selector')) {
+  document.documentElement.classList.add('selector-window');
 }
 
 // Hidden tool windows have no initial paint to flush deferred React effects.

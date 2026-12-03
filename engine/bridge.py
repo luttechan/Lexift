@@ -138,7 +138,7 @@ def main():
             if hasattr(self,'updater'):self.publish()
         def _rebuild_window(self,code,**kwargs):
             set_language(code);self.store.setValue('general/ui_language',code);self.store.sync();self.overlay.retranslate();self._style_tray_menu();self.publish()
-        def check_updates(self):event('navigate',dict(page=3))
+        def check_updates(self):event('navigate',dict(page=3,update=True))
         def publish(self):
             event('state',snapshot(self))
             items={'toggle':tr('Lexift 작동 중' if self._enabled else 'Lexift 비활성화'),
@@ -182,7 +182,7 @@ def main():
             elif payload.get('surface')=='candidate':
                 mode.desktop_revision+=1
                 frame=dict(visible=bool(payload.get('visible')),revision=mode.desktop_revision,
-                           source='와타시',values=['私','わたし'],readings=['わたし','わたし'],
+                           source='와타시',language='ja',values=['私','わたし'],readings=['わたし','わたし'],
                            row=0,hint='Space / Enter')
                 event('candidate',frame)
             else:raise UserError('지원하지 않는 요청입니다.')
@@ -283,7 +283,7 @@ def main():
                         from installer_update import check,prepare
                         if action=='prepare_update':
                             if args.diagnostic:raise UserError('Diagnostic installation is disabled')
-                            result=prepare(app.VERSION)
+                            result=prepare(app.VERSION,lambda percent:event('update-progress',dict(percent=percent)),allow_current=True)
                         else:result=check(app.VERSION)[0]
                         send(dict(id=request_id,ok=True,data=result))
                     except Exception as error:send(dict(id=request_id,ok=False,error=tr(str(error))))

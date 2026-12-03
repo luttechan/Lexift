@@ -1,10 +1,10 @@
-# Lexift 1.4
+# Lexift 1.4.1
 
 **Shift the Way You Learn.**
 
-Windows 입력기를 단축키로 전환하고, 발음으로 일본어·중국어·러시아어를 입력합니다.
+Windows 입력기를 단축키로 전환하고, 발음으로 일본어, 중국어, 러시아어를 입력합니다.
 
-[Windows 설치기](https://github.com/luttechan/Lexift/releases/latest) / [공식 사이트](https://luttechan.github.io/lexift/) / [사용 설명서](https://luttechan.github.io/lexift/guide/1.4.0/ko.html)
+[Windows 설치기](https://github.com/luttechan/Lexift/releases/latest) / [공식 사이트](https://luttechan.github.io/lexift/) / [사용 설명서](https://luttechan.github.io/lexift/guide/1.4.1/ko.html)
 
 | 기능 | 기본 단축키 |
 | --- | --- |
@@ -14,7 +14,7 @@ Windows 입력기를 단축키로 전환하고, 발음으로 일본어·중국�
 | 번체 / 주음부호 | Caps + T |
 | 러시아어 한글 / 로마자 | Caps + R |
 
-러시아어 로마자에 복수 표기 후보를 추가했습니다. `vse`를 입력하면 `все`, `всё`가 나옵니다. 1.4에서는 로고와 설정 화면을 정리하고 긴 입력, 후보창과 알림창 표시, 시작 상태 오류를 수정했습니다.
+프로그램 정보에서 **업데이트 확인**을 누르면 새 버전을 다운로드해 설치합니다. 기존 설정과 사용자 사전을 지우려면 설치기를 직접 실행해 초기화 설치를 선택하세요.
 
 ## 빌드
 

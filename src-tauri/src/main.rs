@@ -6,6 +6,8 @@ use std::os::windows::process::CommandExt;
 use tauri::{Emitter, Manager};
 use tokio::sync::oneshot;
 
+mod install_data;
+
 const MAX_FRAME: usize = 16 * 1024 * 1024;
 type Reply = oneshot::Sender<Result<Value, String>>;
 
@@ -233,6 +235,9 @@ impl Engine {
                         }
                     }
                     if event=="tray" { update_tray(&app,message["data"].clone()); }
+                    if event=="update-progress" && engine.updating.load(Ordering::SeqCst) {
+                        let _=app.emit_to("main","engine-update-progress",message["data"].clone());
+                    }
                     if event=="hide-main" { if let Some(window)=app.get_webview_window("main"){let _=window.hide();memory_mode(&window,true);} }
                     if event == "navigate" {
                         if let Some(window) = app.get_webview_window("main") { memory_mode(&window,false);let _ = window.show(); let _ = window.set_focus(); }
@@ -287,9 +292,7 @@ impl Engine {
 async fn engine_command(engine: tauri::State<'_, Arc<Engine>>, action: String, payload: Option<Value>) -> Result<Value, String> {
     if !["get_state", "convert_russian", "set_enabled", "set_feature", "set_shortcut", "save_slots", "save_dictionary", "set_general", "reset_defaults", "check_update", "selector_present", "selector_pick", "selector_dismiss", "diagnostic_selector", "candidate_pick", "tray_action", "diagnostic_popup"].contains(&action.as_str()) { return Err("지원하지 않는 요청입니다.".into()); }
     if action.starts_with("diagnostic_") && !std::env::args().any(|arg| arg=="--diagnostic") { return Err("Diagnostic mode required".into()); }
-    let mut result=engine.inner().request(&action, payload.unwrap_or(json!({}))).await?;
-    if action=="check_update" && !can_install_update() {result["installable"]=json!(false);}
-    Ok(result)
+    engine.inner().request(&action, payload.unwrap_or(json!({}))).await
 }
 
 #[tauri::command]
@@ -499,34 +502,45 @@ fn window_action(app: tauri::AppHandle, action: String) -> Result<(), String> {
 fn restart_engine(app: tauri::AppHandle, engine: tauri::State<'_, Arc<Engine>>) -> Result<(), String> { engine.inner().start(app) }
 
 #[tauri::command]
-async fn install_update(app:tauri::AppHandle,engine:tauri::State<'_,Arc<Engine>>) -> Result<(),String> {
+async fn install_update(app:tauri::AppHandle,engine:tauri::State<'_,Arc<Engine>>) -> Result<Value,String> {
     if std::env::args().any(|arg|arg=="--diagnostic") {return Err("Diagnostic installation is disabled".into());}
-    if !can_install_update() {
-        return Err("자동 업데이트는 설치기로 설치한 Lexift에서 사용할 수 있습니다.".into());
-    }
     if engine.updating.compare_exchange(false,true,Ordering::SeqCst,Ordering::SeqCst).is_err() {return Err("Update already running".into());}
     let outcome=async {
-    let result=engine.inner().request("prepare_update",json!({})).await?;
-    let installer=PathBuf::from(result["path"].as_str().ok_or("Installer missing")?);
-    let cache=PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("Cache missing")?).join("Lexift/updates").canonicalize().map_err(|e|e.to_string())?;
-    let installer=installer.canonicalize().map_err(|e|e.to_string())?;
-    if !installer.starts_with(cache) || installer.extension().and_then(|s|s.to_str())!=Some("exe") {return Err("Invalid installer path".into());}
-    Command::new(installer).args(["/P","/R","/UPDATE"]).spawn().map_err(|e|e.to_string())?;
-    engine.quitting.store(true,Ordering::SeqCst);engine.stop();app.exit(0);Ok(())
-    }.await;
-    if outcome.is_err() {engine.updating.store(false,Ordering::SeqCst);}
-    outcome
-}
+        let result=engine.inner().request("prepare_update",json!({})).await?;
+        if result["available"]==false {return Ok(result);}
+        let version=result["version"].as_str().ok_or("Installer version missing")?;
+        let path=PathBuf::from(result["path"].as_str().ok_or("Installer missing")?);
+        let cache=PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("Cache missing")?).join("Lexift/updates").canonicalize().map_err(|e|e.to_string())?;
+        let installer=path.canonicalize().map_err(|e|e.to_string())?;
+        let name=format!("Lexift-{version}-Setup-x64.exe");
+        let folder=installer.parent().ok_or("Invalid installer path")?;
+        if folder.parent()!=Some(cache.as_path())
+            || !folder.file_name().and_then(|value|value.to_str()).is_some_and(|value|value.starts_with("installer-"))
+            || installer.file_name().and_then(|value|value.to_str())!=Some(name.as_str()) {
+            return Err("Invalid installer path".into());
+        }
 
-fn can_install_update() -> bool {
-    !std::env::args().any(|arg|arg=="--diagnostic") && std::env::current_exe().ok()
-        .and_then(|path|path.file_name().map(|name|name=="lexift-desktop.exe"))==Some(true)
+        let executable=std::env::current_exe().map_err(|e|e.to_string())?;
+        let installed=executable.file_name().and_then(|value|value.to_str())
+            .is_some_and(|value|value.eq_ignore_ascii_case("lexift-desktop.exe"))
+            && executable.with_file_name("uninstall.exe").is_file();
+        let mut setup=Command::new(installer);
+        if installed {setup.args(["/P","/R","/UPDATE"]);}
+        setup.arg(format!("/LEXIFTPID={}",std::process::id()));
+        setup.spawn().map_err(|e|e.to_string())?;
+        engine.quitting.store(true,Ordering::SeqCst);
+        engine.stop();
+        app.exit(0);
+        Ok(result)
+    }.await;
+    engine.updating.store(false,Ordering::SeqCst);
+    outcome
 }
 
 #[tauri::command]
 fn open_external(destination: String) -> Result<(), String> {
     let url = match destination.as_str() {
-        "github" => "https://github.com/luttechan/Lexift", "manual" => "https://luttechan.github.io/lexift/guide/1.4.0/ko.html",
+        "github" => "https://github.com/luttechan/Lexift", "manual" => "https://luttechan.github.io/lexift/guide/1.4.1/ko.html",
         "website" => "https://luttechan.github.io/lexift/", "releases" => "https://github.com/luttechan/Lexift/releases/latest",
         "paypal" => "https://www.paypal.com/ncp/payment/XKVWYK7U2EAB4", _ => return Err("허용되지 않은 주소입니다.".into()) };
     #[link(name="shell32")]
@@ -540,6 +554,9 @@ fn open_external(destination: String) -> Result<(), String> {
 fn quit_app(app: tauri::AppHandle, engine: tauri::State<'_, Arc<Engine>>) { engine.quitting.store(true, Ordering::SeqCst); engine.stop(); app.exit(0); }
 
 fn main() {
+    if std::env::args_os().nth(1).as_deref()==Some(std::ffi::OsStr::new("--installer-reset-data")) {
+        std::process::exit(if install_data::reset().is_ok() {0} else {1});
+    }
     #[allow(unused_mut)]
     let mut context = tauri::generate_context!();
     // Keep diagnostics isolated from the user's running application.
