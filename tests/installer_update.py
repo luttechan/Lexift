@@ -1,6 +1,7 @@
 import hashlib,io,json,os,sys,tempfile,unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import patch, Mock
+import ssl, urllib.error, urllib.request
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'engine/module'))
 import installer_update as update
 class InstallerTests(unittest.TestCase):
@@ -35,4 +36,60 @@ class InstallerTests(unittest.TestCase):
   self.asset['size']=1
   with tempfile.TemporaryDirectory() as folder,patch.dict(os.environ,LOCALAPPDATA=folder),patch.object(update,'open_url',self.open):
    with self.assertRaises(update.UpdateError):update.prepare('1.2.1')
-if __name__=='__main__':unittest.main()
+class UpdateTLS(unittest.TestCase):
+    """Exercise the release downloader with an isolated HTTPS transport."""
+    @staticmethod
+    def failure(code):
+        reason = ssl.SSLCertVerificationError(1, 'Certificate verification failed')
+        reason.verify_code = code
+        return urllib.error.URLError(reason)
+
+    def test_system_trust_is_used_first(self):
+        opener = Mock()
+        with patch.object(urllib.request, 'build_opener', return_value=opener) as build:
+            update.open_url(update.API_URL)
+        self.assertEqual(build.call_count, 1)
+        context = build.call_args.args[0]._context
+        self.assertTrue(context.check_hostname)
+        self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+
+    def test_chain_error_uses_independent_verified_context(self):
+        for code in (2, 10, 20, 21):
+            with self.subTest(code=code):
+                opener = Mock()
+                opener.open.side_effect = [self.failure(code), 'verified']
+                with patch.object(urllib.request, 'build_opener', return_value=opener) as build:
+                    self.assertEqual(update.open_url(update.API_URL), 'verified')
+                self.assertEqual(build.call_count, 2)
+                first, second = [call.args[0]._context for call in build.call_args_list]
+                self.assertIsNot(first, second)
+                for context in (first, second):
+                    self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+                    self.assertTrue(context.check_hostname)
+                    self.assertGreater(context.cert_store_stats()['x509_ca'], 0)
+                self.assertEqual([c.args[0].full_url for c in opener.open.call_args_list], [update.API_URL] * 2)
+                redirect = build.call_args.args[1]
+                with self.assertRaises(update.UpdateError):
+                    redirect.redirect_request(None, None, 302, '', {}, 'https://example.org/untrusted')
+
+    def test_non_chain_errors_never_retry(self):
+        for err in [self.failure(62), self.failure(23), self.failure(18), urllib.error.URLError('offline')]:
+            with self.subTest(reason=err.reason):
+                opener = Mock()
+                opener.open.side_effect = err
+                with patch.object(urllib.request, 'build_opener', return_value=opener):
+                    with self.assertRaises(urllib.error.URLError):
+                        update.open_url(update.API_URL)
+                self.assertEqual(opener.open.call_count, 1)
+
+    def test_expired_chain_remains_rejected(self):
+        opener = Mock()
+        opener.open.side_effect = self.failure(10)
+        with patch.object(urllib.request, 'build_opener', return_value=opener):
+            with self.assertRaises(urllib.error.URLError):
+                update.open_url(update.API_URL)
+        self.assertEqual(opener.open.call_count, 2)
+
+
+if __name__=='__main__':
+    unittest.main()

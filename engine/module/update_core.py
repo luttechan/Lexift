@@ -81,22 +81,39 @@ def open_url(url: str):
     # painting the dashboard or handling a keyboard shortcut.
     # urllib silently omits HTTPSHandler when ssl cannot be imported. Build
     # it explicitly so frozen-runtime failures cannot become "unknown url".
+    import urllib.error
     import urllib.request
+    url = safe_url(url)
     try:
         import ssl
         context = ssl.create_default_context()
-        https = urllib.request.HTTPSHandler(context=context)
     except (ImportError, OSError, AttributeError) as error:
         import logging
         logging.exception("Updater HTTPS initialization failed")
         raise UpdateError("업데이트 보안 연결을 초기화하지 못했습니다. 공식 사이트에서 최신 설치기를 받아주세요.") from error
+
     class SafeRedirect(urllib.request.HTTPRedirectHandler):
         def redirect_request(self, req, fp, code, msg, headers, newurl):
             safe_url(newurl)
             return super().redirect_request(req, fp, code, msg, headers, newurl)
-    request = urllib.request.Request(safe_url(url), headers={
-        "User-Agent": "Lexift-Updater", "Accept": "application/vnd.github+json"})
-    return urllib.request.build_opener(https, SafeRedirect()).open(request, timeout=15)
+    def connect(verified_context):
+        https = urllib.request.HTTPSHandler(context=verified_context)
+        request = urllib.request.Request(url, headers={
+            "User-Agent": "Lexift-Updater", "Accept": "application/vnd.github+json"})
+        return urllib.request.build_opener(https, SafeRedirect()).open(request, timeout=15)
+
+    try:
+        return connect(context)
+    except urllib.error.URLError as error:
+        # OpenSSL can prefer an expired cross-sign from the Windows certificate
+        # store over a valid public chain. Only retry chain-building errors.
+        # Both attempts verify the full chain, dates, and exact host. Neither
+        # redirects nor certificate or transport failures are silently accepted.
+        reason = error.reason
+        if not isinstance(reason, ssl.SSLCertVerificationError) or getattr(reason, 'verify_code', None) not in (2, 10, 20, 21):
+            raise
+        import certifi
+        return connect(ssl.create_default_context(cafile=certifi.where()))
 
 
 @dataclass(frozen=True)

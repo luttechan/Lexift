@@ -5,6 +5,14 @@ from pathlib import Path
 import os
 import importlib.util
 from PyInstaller.utils.hooks import collect_all
+from importlib.metadata import distribution
+import certifi
+# Include the independently verified public CA bundle and its license. The
+# engine loads it only if Windows supplies an unusable certificate chain.
+cert_files = [(certifi.where(), 'certifi')]
+cert_dist = distribution('certifi')
+cert_license = next(path for path in cert_dist.files if path.name == 'LICENSE')
+cert_files.append((str(cert_dist.locate_file(cert_license)), 'certifi'))
 opencc_datas,opencc_binaries,opencc_hidden=collect_all('opencc')
 opencc_libs=Path(importlib.util.find_spec('opencc').origin).parent.parent/'opencc.libs'
 if opencc_libs.is_dir():
@@ -31,9 +39,9 @@ a = Analysis(
               (str(project_folder / 'lab' / 'ime_candidate_host.exe'), 'lab'),*ssl_binaries,*opencc_binaries],
     datas=[(str(module_folder / 'Style'), 'Style'), (str(project_folder / 'LICENSE'), '.'),
            (str(module_folder / 'chinese_data'), 'chinese_data'),
-           (str(module_folder / 'IAccessible2-LICENSE.txt'), '.'),*tls_datas,*opencc_datas,
+           (str(module_folder / 'IAccessible2-LICENSE.txt'), '.'),*tls_datas,*cert_files,*opencc_datas,
            (str(module_folder / 'OpenCC-LICENSE.txt'),'.')],
-    hiddenimports=[*opencc_hidden, 'ssl', '_ssl', 'http.client', 'urllib.request'],
+    hiddenimports=[*opencc_hidden, 'certifi', 'ssl', '_ssl', 'http.client', 'urllib.request'],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
