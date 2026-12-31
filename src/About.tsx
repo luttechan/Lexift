@@ -56,8 +56,8 @@ export function Credits({version, back, external}: {version: string; back: () =>
     </div>
     <section className="panel credits">
       <div className="credit-profile">
-        <img src="/lexift-mark.svg" width="66" height="66" alt=""/>
-        <h2>Lexift</h2><p className="muted">v{version}</p>
+        <img src="/lutein-studio.png" width="80" height="66" alt=""/>
+        <h2>Lutein Studio</h2><p className="muted">Lexift {version}</p>
       </div>
       <dl className="credit-people">
         <div><dt>{t('개발 및 디자인')}</dt><dd>Lutté Laurent</dd></div>

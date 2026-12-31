@@ -1,0 +1,118 @@
+@font-face {
+  font-family: LexiftWordmark;
+  src: url('/fonts/LexiftWordmark.woff2') format('woff2');
+  font-weight: 880;
+  font-display: swap;
+}
+:root {
+  color-scheme: dark;
+  background: #0b0d1b;
+  color: #f9f8ff;
+  user-select: none;
+}
+body {
+  margin: 0;
+  overflow: hidden;
+  background:
+    radial-gradient(86% 60% at 82% -20%, #6553bc60, transparent),
+    radial-gradient(70% 55% at 0% 110%, #60409666, transparent),
+    linear-gradient(134deg, #0e1023, #0a0c19 62%, #111025);
+}
+main {
+  display: grid;
+  position: relative;
+  isolation: isolate;
+  height: 100vh;
+  place-items: center;
+  overflow: hidden;
+}
+main::before, main::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+  width: 140%;
+  height: 74%;
+  left: -16%;
+  top: -57%;
+  border-radius: 50%;
+  background: conic-gradient(from 90deg, #7064ee23, #8464eea6 20%, #af63e797, #514ba400 46%);
+  filter: blur(25px);
+  transform: rotate(-10deg);
+}
+main::after {
+  left: -30%;
+  top: 89%;
+  transform: rotate(12deg);
+  background: conic-gradient(from 215deg, #60459712, #6f72ee7a, #9567f281, #e794ad42, #514ba400 63%);
+}
+.splash-brand {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 10px;
+  pointer-events: none;
+}
+.splash-mark {
+  display: block;
+  filter: drop-shadow(0 6px 16px #6f43b02e);
+}
+.splash-wordmark {
+  display: flex;
+  font: 880 56px/1 LexiftWordmark, "Segoe UI", sans-serif;
+  letter-spacing: -.05em;
+  padding-right: .05em;
+}
+.splash-wordmark span { display: block; }
+.track {
+  width: 130px;
+  height: 3px;
+  position: absolute;
+  top: calc(50% + 66px);
+  background: #ffffff17;
+  border-radius: 4px;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+.track::before {
+  content: "";
+  display: block;
+  width: 58%;
+  height: 100%;
+  background: linear-gradient(90deg, transparent, #ac93ff, #edc3fd, transparent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not(.playing) .splash-brand { opacity: 0; }
+  .playing:not(.no-motion) .splash-mark { animation: arrive 320ms cubic-bezier(.18,.75,.2,1) both; }
+  .playing:not(.no-motion) .splash-brand { animation: make-room 430ms cubic-bezier(.3,.02,.1,1) 165ms both; }
+  .playing:not(.no-motion) .splash-wordmark span {
+    animation: type-in 245ms cubic-bezier(.12,.72,.18,1) calc(265ms + var(--i, 0) * 45ms) both;
+  }
+  .splash-wordmark span:nth-child(2) { --i: 1; }
+  .splash-wordmark span:nth-child(3) { --i: 2; }
+  .splash-wordmark span:nth-child(4) { --i: 3; }
+  .splash-wordmark span:nth-child(5) { --i: 4; }
+  .splash-wordmark span:nth-child(6) { --i: 5; }
+  .playing:not(.no-motion) .track { animation: show-track 240ms ease 780ms forwards; }
+  .playing:not(.no-motion) .track::before { animation: load 1.25s ease-in-out 700ms infinite both; }
+  .playing:not(.no-motion) main::before, .playing:not(.no-motion) main::after {
+    animation: drift 4.6s ease-in-out both alternate infinite;
+  }
+}
+@keyframes arrive {
+  from { transform: scale(.72); opacity: 0; }
+  72% { transform: scale(1.035); opacity: 1; }
+  to { transform: scale(1); opacity: 1; }
+}
+@keyframes make-room {
+  from { transform: translateX(calc(50% - 35px)); }
+  to { transform: translateX(0); }
+}
+@keyframes type-in {
+  from { transform: translate(-.1em, .23em); opacity: 0; filter: blur(3px); }
+  to { transform: translate(0, 0); opacity: 1; filter: blur(0); }
+}
+@keyframes show-track { to { opacity: 1; } }
+@keyframes load { from { transform: translateX(-105%); } to { transform: translateX(178%); } }
+@keyframes drift { to { translate: 7% 1.4%; opacity: .74; } }

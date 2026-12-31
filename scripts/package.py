@@ -4,6 +4,7 @@ import hashlib, json, shutil, os
 
 root = Path(__file__).resolve().parents[1]
 release = Path(os.environ.get('CARGO_TARGET_DIR',root/'src-tauri/target')) / 'x86_64-pc-windows-msvc/release'
+version = json.loads((root / 'package.json').read_text(encoding='utf-8'))['version']
 output = root / 'portable/Lexift'
 exe = release / 'lexift-desktop.exe'
 engine = root / 'engine-dist'
@@ -18,7 +19,7 @@ shutil.copy2(exe, output / 'Lexift.exe')
 shutil.copytree(engine, output / 'engine')
 shutil.copy2(root / 'LICENSE', output / 'LICENSE.txt')
 (output / 'README.txt').write_text(
-    'Lexift 1.4.0\n\n'
+    f'Lexift {version}\n\n'
     '기존 Lexift를 트레이에서 종료한 뒤 Lexift.exe를 실행하세요.\n'
     'engine 폴더를 함께 유지하세요. 기존 설정과 사전을 사용합니다.\n'
     'Windows 10/11 x64, Microsoft Edge WebView2 Runtime 필요.\n'
@@ -40,7 +41,7 @@ for name in ('react','react-dom','lucide-react','@tauri-apps/api'):
     folder = root / 'node_modules' / name
     for path in folder.glob('LICENSE*'):
         if path.is_file():shutil.copy2(path, licenses / (name.replace('/','-').replace('@','') + '-' + path.name))
-manifest = {'application':'Lexift 1.4.0','platform':'Windows x64',
+manifest = {'application':f'Lexift {version}','platform':'Windows x64',
             'files':{str(path.relative_to(output)).replace('\\','/'):hashlib.sha256(path.read_bytes()).hexdigest()
                      for path in sorted(output.rglob('*')) if path.is_file()}}
 (output / 'manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding='utf-8')

@@ -7,6 +7,10 @@ use tauri::{Emitter, Manager};
 use tokio::sync::oneshot;
 
 mod install_data;
+mod desktop_windows;
+#[cfg(debug_assertions)]
+#[path="../../tests/cold_surfaces.rs"]
+mod cold_surfaces;
 
 const MAX_FRAME: usize = 16 * 1024 * 1024;
 type Reply = oneshot::Sender<Result<Value, String>>;
@@ -52,6 +56,8 @@ struct Engine {
     startup_finished: AtomicBool,
     updating: AtomicBool,
     startup_changed: tokio::sync::Notify,
+    intro_done: tokio::sync::Notify,
+    windows: desktop_windows::Windows,
     error: Mutex<Option<String>>,
     selector: Mutex<Value>,
     popups: Mutex<HashMap<&'static str, Value>>,
@@ -99,6 +105,21 @@ fn hide_surface(app: &tauri::AppHandle, label: &'static str) {
     });
 }
 
+fn clear_selector(app:&tauri::AppHandle,engine:&Engine) {
+    let generation=engine.generation.load(Ordering::SeqCst);
+    let hidden={
+        let mut old=engine.selector.lock().unwrap();
+        let revision=if old["generation"].as_u64()==Some(generation) {
+            old["revision"].as_u64().unwrap_or(0).saturating_add(1)
+        } else { 0 };
+        let frame=json!({"visible":false,"revision":revision,"generation":generation});
+        *old=frame.clone();
+        frame
+    };
+    hide_selector(app);
+    let _=app.emit_to("selector","engine-selector",hidden);
+}
+
 fn clear_popups(app:&tauri::AppHandle, engine:&Engine) {
     let generation=engine.generation.load(Ordering::SeqCst);
     for label in ["candidate","notice-popup"] {
@@ -124,8 +145,7 @@ impl Engine {
         if self.generation.load(Ordering::SeqCst) != generation || self.quitting.load(Ordering::SeqCst) { return; }
         *self.error.lock().unwrap() = Some(message.clone());
         self.stop();
-        *self.selector.lock().unwrap() = json!({"visible":false});
-        hide_selector(app);
+        clear_selector(app,self);
         clear_popups(app,self);
         for (_, reply) in self.pending.lock().unwrap().drain() { let _ = reply.send(Err(message.clone())); }
         let _ = app.emit("engine-error", &message);
@@ -145,8 +165,7 @@ impl Engine {
     fn start_process(self: &Arc<Self>, app: tauri::AppHandle) -> Result<(), String> {
         let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         self.stop();
-        *self.selector.lock().unwrap() = json!({"visible":false});
-        hide_selector(&app);
+        clear_selector(&app,self);
         clear_popups(&app,self);
         for (_, reply) in self.pending.lock().unwrap().drain() { let _ = reply.send(Err("Engine restarted".into())); }
         *self.error.lock().unwrap() = None;
@@ -189,11 +208,17 @@ impl Engine {
                         break;
                     }
                     if event == "selector" {
-                        let frame = message["data"].clone();
+                        let mut frame = message["data"].clone();
+                        frame["generation"]=json!(generation);
                         if frame["visible"]==true {if let Some(window)=app.get_webview_window("selector"){memory_mode(&window,false);}}
-                        *engine.selector.lock().unwrap() = frame.clone();
+                        {
+                            let mut cached=engine.selector.lock().unwrap();
+                            if engine.generation.load(Ordering::SeqCst)!=generation {break;}
+                            *cached=frame.clone();
+                        }
                         if frame["visible"] != true { hide_selector(&app); }
-                        let _ = app.emit("engine-selector", frame);
+                        else { desktop_windows::ensure(&app,"selector"); }
+                        let _ = app.emit_to("selector","engine-selector", frame);
                     }
                     let popup_label=match event { "candidate"=>Some("candidate"), "notice-popup"=>Some("notice-popup"), _=>None };
                     if let Some(label)=popup_label {
@@ -204,8 +229,11 @@ impl Engine {
                             if engine.generation.load(Ordering::SeqCst)!=generation {break;}
                             frames.insert(label,frame.clone());
                         }
-                        if frame["visible"]!=true {hide_surface(&app,label);}
-                        else if let Some(window)=app.get_webview_window(label) {memory_mode(&window,false);}
+                        if frame["visible"]!=true {
+                            hide_surface(&app,label);
+                            if label=="notice-popup" { desktop_windows::retire_toast(&app,frame["revision"].clone(),generation); }
+                        } else if let Some(window)=app.get_webview_window(label) {memory_mode(&window,false);}
+                        else { desktop_windows::ensure(&app,label); }
                         let _=app.emit_to(label,&format!("engine-{label}"),frame.clone());
                         if label=="notice-popup" && frame["visible"]==true {
                             // Expire natively even if the engine or WebView is busy.
@@ -239,10 +267,13 @@ impl Engine {
                         let _=app.emit_to("main","engine-update-progress",message["data"].clone());
                     }
                     if event=="hide-main" { if let Some(window)=app.get_webview_window("main"){let _=window.hide();memory_mode(&window,true);} }
-                    if event == "navigate" {
-                        if let Some(window) = app.get_webview_window("main") { memory_mode(&window,false);let _ = window.show(); let _ = window.set_focus(); }
+                    if event=="navigate" {desktop_windows::request_main(&app,Some(message["data"].clone()),false);}
+                    if event=="confirm-quit" {desktop_windows::request_main(&app,None,true);}
+                    if event=="state" {desktop_windows::auto_check(&app,&message["data"]);}
+                    if event=="mode" && message["data"]["language"].as_str().is_some_and(|s|!s.is_empty()) {
+                        desktop_windows::ensure(&app,"candidate");
                     }
-                    if ["status", "state", "navigate", "notice", "confirm-quit"].contains(&event) { let _ = app.emit(&format!("engine-{event}"), message.get("data").unwrap_or(&Value::Null)); }
+                    if ["status", "state", "notice", "mode"].contains(&event) { let _ = app.emit_to("main",&format!("engine-{event}"), message.get("data").unwrap_or(&Value::Null)); }
                 }
             }
         });
@@ -255,6 +286,11 @@ impl Engine {
         tokio::time::timeout(Duration::from_secs(25), self.wait_for_start())
             .await.map_err(|_| "입력 엔진의 응답이 지연되고 있습니다.".to_owned())?;
         if let Some(error) = self.error.lock().unwrap().clone() { return Err(error); }
+        let generation=self.generation.load(Ordering::SeqCst);
+        if matches!(action,"selector_pick"|"candidate_pick"|"selector_dismiss"|"selector_present"|"candidate_ack"|"notice_ack")
+            && payload.get("generation").is_some_and(|v|v.as_u64()!=Some(generation)) {
+            return Err("Engine restarted".into());
+        }
         let id = self.sequence.fetch_add(1, Ordering::Relaxed) + 1;
         let mut frame = serde_json::to_vec(&json!({"id": id, "action": action, "payload": payload})).map_err(|e| e.to_string())?;
         frame.push(b'\n');
@@ -264,9 +300,11 @@ impl Engine {
         let engine = Arc::clone(self);
         let written = tauri::async_runtime::spawn_blocking(move || {
             let mut input = engine.input.lock().unwrap();
+            // Do not deliver work queued against a previous process to its replacement.
+            if engine.generation.load(Ordering::SeqCst)!=generation {return Err("Engine restarted".to_owned());}
             let pipe = input.as_mut().ok_or("입력 엔진에 연결되지 않았습니다.")?;
             pipe.write_all(&frame).and_then(|_| pipe.flush()).map_err(|e| e.to_string())
-        }).await.map_err(|e| e.to_string())?;
+        }).await.unwrap_or_else(|e|Err(e.to_string()));
         if let Err(error) = written {
             self.pending.lock().unwrap().remove(&id);
             return Err(self.error.lock().unwrap().clone().unwrap_or(error));
@@ -290,8 +328,12 @@ impl Engine {
 
 #[tauri::command]
 async fn engine_command(engine: tauri::State<'_, Arc<Engine>>, action: String, payload: Option<Value>) -> Result<Value, String> {
-    if !["get_state", "convert_russian", "set_enabled", "set_feature", "set_shortcut", "save_slots", "save_dictionary", "set_general", "reset_defaults", "check_update", "selector_present", "selector_pick", "selector_dismiss", "diagnostic_selector", "candidate_pick", "tray_action", "diagnostic_popup"].contains(&action.as_str()) { return Err("지원하지 않는 요청입니다.".into()); }
+    if !["get_state", "set_options", "save_shortcuts", "sample_notice", "sample_sound", "clear_cache", "text_tool", "convert_russian", "set_enabled", "set_feature", "set_shortcut", "save_slots", "save_dictionary", "set_general", "reset_defaults", "check_update", "selector_present", "selector_pick", "selector_dismiss", "diagnostic_selector", "candidate_pick", "tray_action", "diagnostic_popup"].contains(&action.as_str()) { return Err("지원하지 않는 요청입니다.".into()); }
     if action.starts_with("diagnostic_") && !std::env::args().any(|arg| arg=="--diagnostic") { return Err("Diagnostic mode required".into()); }
+    if action=="check_update" && payload.as_ref().is_some_and(|p|p["startup"]==true) {
+        if let Some(release)=desktop_windows::take_cached_release(&engine) {return Ok(release)}
+        return engine.inner().request(&action,json!({})).await;
+    }
     engine.inner().request(&action, payload.unwrap_or(json!({}))).await
 }
 
@@ -310,9 +352,9 @@ fn selector_snapshot(app: tauri::AppHandle, engine: tauri::State<'_, Arc<Engine>
 }
 
 #[tauri::command]
-async fn selector_present(app: tauri::AppHandle, engine: tauri::State<'_, Arc<Engine>>, revision: u64) -> Result<(),String> {
+async fn selector_present(app: tauri::AppHandle, engine: tauri::State<'_, Arc<Engine>>, revision: u64, generation: u64) -> Result<(),String> {
     let frame = engine.selector.lock().unwrap().clone();
-    if frame["visible"]!=true || frame["revision"].as_u64()!=Some(revision) { return Ok(()); }
+    if engine.generation.load(Ordering::SeqCst)!=generation || frame["generation"].as_u64()!=Some(generation) || frame["visible"]!=true || frame["revision"].as_u64()!=Some(revision) { return Ok(()); }
     let window=app.get_webview_window("selector").ok_or("Selector missing")?;
     let monitors=window.available_monitors().map_err(|e|e.to_string())?;
     let cursor=window.cursor_position().map_err(|e|e.to_string())?;
@@ -320,8 +362,9 @@ async fn selector_present(app: tauri::AppHandle, engine: tauri::State<'_, Arc<En
     let scale=monitor.scale_factor();
     let count=frame["items"].as_array().map_or(0,|a|a.len());
     let columns=frame["columns"].as_u64().unwrap_or(3).max(1) as usize;
-    let width=(if columns==1 {440.0_f64} else if columns==2 {540.0} else {680.0}).min(monitor.size().width as f64/scale-32.0);
-    let height=(154.0+((count+columns-1)/columns) as f64*102.0).min(monitor.size().height as f64/scale-64.0);
+    let area=monitor.work_area();
+    let width=(match columns {1=>440.0_f64,2=>540.0,3=>680.0,4=>824.0,_=>960.0}).min((area.size.width as f64/scale-32.0).max(1.0));
+    let height=(154.0+((count+columns-1)/columns) as f64*102.0).min((area.size.height as f64/scale-32.0).max(1.0));
     // A non-focusable window leaves the text caret in the user's application.
     // Keyboard navigation stays in the existing low-level native hook.
     #[link(name="user32")]
@@ -331,12 +374,12 @@ async fn selector_present(app: tauri::AppHandle, engine: tauri::State<'_, Arc<En
         fn SetWindowPos(hwnd:isize,after:isize,x:i32,y:i32,width:i32,height:i32,flags:u32)->i32;
     }
     let hwnd=window.hwnd().map_err(|e|e.to_string())?.0 as isize;
-    let x=monitor.position().x+((monitor.size().width as f64-width*scale)/2.0) as i32;
-    let y=monitor.position().y+((monitor.size().height as f64-height*scale)/2.0) as i32;
+    let x=area.position.x+((area.size.width as f64-width*scale)/2.0) as i32;
+    let y=area.position.y+((area.size.height as f64-height*scale)/2.0) as i32;
     let (done,shown)=oneshot::channel();
     let shared=Arc::clone(engine.inner());
     app.run_on_main_thread(move || { unsafe {
-        let applicable={let current=shared.selector.lock().unwrap();current["visible"]==true && current["revision"].as_u64()==Some(revision)};
+        let applicable={let current=shared.selector.lock().unwrap();shared.generation.load(Ordering::SeqCst)==generation && current["visible"]==true && current["revision"].as_u64()==Some(revision)};
         if !applicable { let _=done.send(true);return; }
         let extended=GetWindowLongPtrW(hwnd,-20);
         SetWindowLongPtrW(hwnd,-20,extended|0x08000000|0x00000080); // NOACTIVATE | TOOLWINDOW
@@ -344,7 +387,8 @@ async fn selector_present(app: tauri::AppHandle, engine: tauri::State<'_, Arc<En
         let _=done.send(result!=0);
     } }).map_err(|e|e.to_string())?;
     if !shown.await.unwrap_or(false) { return Err("Selector display failed".into()); }
-    engine.inner().request("selector_present",json!({"revision":revision})).await?;
+    if engine.generation.load(Ordering::SeqCst)!=generation {return Ok(());}
+    engine.inner().request("selector_present",json!({"revision":revision,"generation":generation})).await?;
     Ok(())
 }
 
@@ -358,6 +402,25 @@ fn popup_snapshot(window:tauri::WebviewWindow,engine:tauri::State<'_,Arc<Engine>
         frame["nativeFocused"]=json!(unsafe { GetForegroundWindow() }==hwnd.0 as isize);
     }
     frame
+}
+
+fn candidate_size(frame:&Value)->(usize,usize) {
+    let settings=&frame["options"];
+    let rows=settings["candidateRows"].as_u64().unwrap_or(6).clamp(3,10) as usize;
+    let count=frame["values"].as_array().map_or(0,|values|values.len()).min(rows);
+    let width=settings["candidateWidth"].as_u64().unwrap_or(350).clamp(300,520) as usize;
+    let font=settings["candidateSize"].as_u64().unwrap_or(16).clamp(14,22) as usize;
+    let top=if settings["showReading"]==false {0} else {43};
+    let bottom=if settings["showHint"]==false {0} else {33};
+    (width,24+top+bottom+count*(22+font))
+}
+
+fn candidate_y(y:i32, caret:i32, height:i32, top:i32, bottom:i32, preference:&str)->i32 {
+    let above=y-caret-height-4;
+    let below=y+4;
+    if (preference=="above" && above>=top) || below+height>bottom && above>=top {return above;}
+    if below+height<=bottom {return below;}
+    if y-caret-top>bottom-y {top} else {bottom-height}
 }
 
 #[tauri::command]
@@ -381,9 +444,9 @@ async fn popup_present(window:tauri::WebviewWindow,app:tauri::AppHandle,engine:t
     }).or_else(||monitors.first()).ok_or("Monitor missing")?;
     let area=monitor.work_area();
     let scale=monitor.scale_factor();
-    let count=frame["values"].as_array().map_or(0,|values|values.len()).min(6);
-    let (logical_width,logical_height)=if label=="candidate" {(350,100+count*38)}
-        else if frame["placement"]=="corner" {(372,118)} else {(300,60)};
+    let settings=&frame["options"];
+    let (logical_width,logical_height)=if label=="candidate" {candidate_size(&frame)}
+        else if frame["kind"]=="notification" {(372,118)} else {(300,60)};
     let scale_ratio=scale/window.scale_factor().unwrap_or(scale);
     let (frame_width,frame_height)=match (window.outer_size(),window.inner_size()) {
         (Ok(outer),Ok(inner))=>(outer.width.saturating_sub(inner.width),outer.height.saturating_sub(inner.height)),
@@ -395,7 +458,8 @@ async fn popup_present(window:tauri::WebviewWindow,app:tauri::AppHandle,engine:t
     let (right,bottom)=(left+area.size.width as i32,top+area.size.height as i32);
     let (x,y)=if label=="candidate" {
         let above=frame["caretHeight"].as_i64().unwrap_or(20).clamp(0,200) as i32;
-        (point_x,if point_y+height+4<=bottom {point_y+4} else {point_y-above-height-4})
+        let position=settings["candidatePosition"].as_str().unwrap_or("auto");
+        (point_x,candidate_y(point_y,above,height,top,bottom,position))
     } else {
         match frame["placement"].as_str() {
             Some("cursor")=>(point_x+18,point_y+24),
@@ -437,10 +501,10 @@ async fn popup_present(window:tauri::WebviewWindow,app:tauri::AppHandle,engine:t
     let shown=shown.await.unwrap_or(false);
     if !shown {return Err("Popup display deferred".into());}
     if label=="candidate" && engine.generation.load(Ordering::SeqCst)==generation {
-        engine.inner().request("candidate_ack",json!({"revision":revision})).await?;
+        engine.inner().request("candidate_ack",json!({"revision":revision,"generation":generation})).await?;
     }
     if label=="notice-popup" && engine.generation.load(Ordering::SeqCst)==generation {
-        engine.inner().request("notice_ack",json!({"revision":revision})).await?;
+        engine.inner().request("notice_ack",json!({"revision":revision,"generation":generation})).await?;
     }
     Ok(())
 }
@@ -451,7 +515,7 @@ fn tray_command(app:&tauri::AppHandle,name:String) {
     tauri::async_runtime::spawn(async move {
         if engine.request("tray_action",json!({"name":name})).await.is_err() {
             if name=="quit" {handle.exit(0);}
-            else if let Some(window)=handle.get_webview_window("main") {let _=window.show();let _=window.set_focus();}
+            else {desktop_windows::request_main(&handle,None,false);}
         }
     });
 }
@@ -478,13 +542,28 @@ fn update_tray(app:&tauri::AppHandle,frame:Value) {
 }
 
 #[tauri::command]
-fn ui_ready(app: tauri::AppHandle, show: Option<bool>) {
-    if let Some(splash) = app.get_webview_window("splash") { let _ = splash.close(); }
-    if show.unwrap_or(true) && !std::env::args().any(|arg| arg == "--background") {
-        if let Some(window) = app.get_webview_window("main") { memory_mode(&window,false);let _ = window.show(); let _ = window.set_focus(); }
-    } else if let Some(window)=app.get_webview_window("main") {
-        memory_mode(&window,true);
+fn intro_complete(window: tauri::WebviewWindow, engine: tauri::State<'_, Arc<Engine>>) {
+    if window.label() == "splash" { engine.intro_done.notify_one(); }
+}
+
+#[tauri::command]
+async fn ui_ready(app: tauri::AppHandle, show: Option<bool>) {
+    let foreground = show.unwrap_or(true);
+    if let Some(splash) = app.get_webview_window("splash") {
+        // Intro and engine initialization run concurrently. A late signal cannot
+        // hold the main window hostage if WebView animation callbacks stop.
+        if (foreground || desktop_windows::background()) && show.is_some() {
+            let engine = app.state::<Arc<Engine>>();
+            let _ = tokio::time::timeout(Duration::from_millis(820), engine.intro_done.notified()).await;
+        }
+        let _ = splash.close();
     }
+    desktop_windows::mounted(&app, foreground);
+}
+
+#[tauri::command]
+fn window_maximized(app:tauri::AppHandle)->bool {
+    app.get_webview_window("main").and_then(|w|w.is_maximized().ok()).unwrap_or(false)
 }
 
 #[tauri::command]
@@ -540,8 +619,12 @@ async fn install_update(app:tauri::AppHandle,engine:tauri::State<'_,Arc<Engine>>
 #[tauri::command]
 fn open_external(destination: String) -> Result<(), String> {
     let url = match destination.as_str() {
-        "github" => "https://github.com/luttechan/Lexift", "manual" => "https://luttechan.github.io/lexift/guide/1.4.1/ko.html",
-        "website" => "https://luttechan.github.io/lexift/", "releases" => "https://github.com/luttechan/Lexift/releases/latest",
+        "github" => "https://github.com/luttechan/Lexift", "manual" => "https://lutein-studio.org/lexift/guide/1.5.0/ko.html",
+        "manual-en" => "https://lutein-studio.org/lexift/guide/1.5.0/en.html",
+        "manual-ja" => "https://lutein-studio.org/lexift/guide/1.5.0/ja.html",
+        "manual-zh_CN" => "https://lutein-studio.org/lexift/guide/1.5.0/zh_CN.html",
+        "manual-zh_TW" => "https://lutein-studio.org/lexift/guide/1.5.0/zh_TW.html",
+        "website" => "https://lutein-studio.org/lexift/", "releases" => "https://github.com/luttechan/Lexift/releases/latest",
         "paypal" => "https://www.paypal.com/ncp/payment/XKVWYK7U2EAB4", _ => return Err("허용되지 않은 주소입니다.".into()) };
     #[link(name="shell32")]
     extern "system" { fn ShellExecuteW(hwnd: isize, operation: *const u16, file: *const u16, parameters: *const u16, directory: *const u16, show: i32) -> isize; }
@@ -559,6 +642,11 @@ fn main() {
     }
     #[allow(unused_mut)]
     let mut context = tauri::generate_context!();
+    for window in &mut context.config_mut().app.windows {
+        // A tray launch keeps just the controller until an actual request.
+        // On a normal launch show the intro and settings before tool windows.
+        window.create = !desktop_windows::background() && matches!(window.label.as_str(),"main"|"splash");
+    }
     // Keep diagnostics isolated from the user's running application.
     if std::env::args().any(|arg| arg == "--diagnostic") {
         context.config_mut().identifier.push_str(".diagnostic");
@@ -575,9 +663,11 @@ fn main() {
     let engine = Arc::new(Engine::default());
     let runtime_engine = Arc::clone(&engine);
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| { if let Some(window) = app.get_webview_window("main") { let _ = window.show(); let _ = window.set_focus(); } }))
+        .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            if !args.iter().any(|arg|arg=="--background") { desktop_windows::request_main(app,None,false); }
+        }))
         .manage(engine)
-        .invoke_handler(tauri::generate_handler![engine_command, install_update, ui_ready, window_action, restart_engine, open_external, quit_app, selector_snapshot, selector_present, popup_snapshot, popup_present, memory_snapshot])
+        .invoke_handler(tauri::generate_handler![engine_command, install_update, intro_complete, ui_ready, window_maximized, window_action, restart_engine, open_external, quit_app, selector_snapshot, selector_present, popup_snapshot, popup_present, memory_snapshot])
         .setup(move |app| {
             use tauri::tray::{MouseButton,TrayIconBuilder,TrayIconEvent};
             let mut tray=TrayIconBuilder::with_id("lexift").tooltip("Lexift").show_menu_on_left_click(false)
@@ -589,15 +679,24 @@ fn main() {
                 });
             if let Some(icon)=app.default_window_icon() {tray=tray.icon(icon.clone());}
             tray.build(app)?;
-            for label in ["selector","candidate","notice-popup"] {
-                if let Some(window)=app.get_webview_window(label) {memory_mode(&window,true);}
-            }
             update_tray(app.handle(),json!({"items":{"main":"Lexift","quit":"종료"}}));
-            if std::env::args().any(|arg| arg == "--background") { if let Some(splash) = app.get_webview_window("splash") { let _ = splash.hide(); } }
             if let Err(error) = runtime_engine.start(app.handle().clone()) { *runtime_engine.error.lock().unwrap() = Some(error.clone()); let _ = app.emit("engine-error", error); }
+            #[cfg(debug_assertions)]
+            cold_surfaces::start(app.handle());
             Ok(())
         })
-        .on_window_event(|window, event| { if window.label() == "main" {
+        .on_window_event(|window, event| {
+        if window.label()=="notice-popup" && matches!(event,tauri::WindowEvent::Destroyed) {
+            let app=window.app_handle().clone();
+            // A notice arriving during idle teardown is still a live request.
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(35)).await;
+                let engine=app.state::<Arc<Engine>>();
+                let reopen=engine.popups.lock().unwrap().get("notice-popup").is_some_and(|f| f["visible"]==true);
+                if reopen { desktop_windows::ensure(&app,"notice-popup"); }
+            });
+        }
+        if window.label() == "main" {
             if let Some(webview)=window.app_handle().get_webview_window("main") {
                 match event {
                     tauri::WindowEvent::Focused(focused)=>memory_mode(&webview,!focused),
@@ -607,12 +706,55 @@ fn main() {
             }
         } })
         .build(context).expect("Could not initialize Lexift desktop")
-        .run(|app, event| { if let tauri::RunEvent::Exit = event { let engine = app.state::<Arc<Engine>>(); engine.quitting.store(true, Ordering::SeqCst); engine.stop(); } });
+        .run(|app,event| {
+            match event {
+                tauri::RunEvent::ExitRequested {code:None,api,..} if desktop_windows::background() => {
+                    if !app.state::<Arc<Engine>>().quitting.load(Ordering::SeqCst) {api.prevent_exit();}
+                }
+                tauri::RunEvent::Exit => {
+                    let engine=app.state::<Arc<Engine>>();
+                    engine.quitting.store(true,Ordering::SeqCst);
+                    engine.stop();
+                }
+                _=>{}
+            }
+        });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn candidate_area_respects_the_caret_and_monitor() {
+        assert_eq!(candidate_y(140,16,180,0,768,"auto"),144);
+        assert_eq!(candidate_y(650,16,180,0,768,"auto"),450);
+        assert_eq!(candidate_y(-360,16,120,-900,0,"above"),-500);
+        assert_eq!(candidate_y(10,16,180,0,768,"above"),14);
+        assert_eq!(candidate_y(500,20,400,200,750,"auto"),200);
+    }
+
+    #[test]
+    fn candidate_area_matches_row_and_label_metrics() {
+        let mut frame=json!({"values":["1","2","3","4","5","6","7"]});
+        assert_eq!(candidate_size(&frame),(350,328));
+        frame["options"]=json!({"candidateSize":22,"candidateRows":3,"showHint":false,"showReading":false,"candidateWidth":520});
+        assert_eq!(candidate_size(&frame),(520,156));
+    }
+
+    #[test]
+    fn clicks_from_stopped_engines_are_never_forwarded() {
+        tauri::async_runtime::block_on(async {
+            let engine=Arc::new(Engine::default());
+            engine.generation.store(2,Ordering::SeqCst);
+            engine.startup_finished.store(true,Ordering::Release);
+            for action in ["selector_pick","candidate_pick","selector_present","selector_dismiss","candidate_ack","notice_ack"] {
+                let result=engine.request(action,json!({"generation":1,"revision":1})).await;
+                assert_eq!(result.unwrap_err(),"Engine restarted");
+            }
+            assert_eq!(engine.sequence.load(Ordering::Relaxed),0);
+        });
+    }
+
     #[test]
     fn early_state_request_waits_for_startup_outcome() {
         tauri::async_runtime::block_on(async {

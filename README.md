@@ -1,20 +1,31 @@
-# Lexift 1.4.1
+# Lexift 1.5.0
 
-**Shift the Way You Learn.**
+**와타시 → 私　니하오 → 你好　privet → привет**
 
-Windows 입력기를 단축키로 전환하고, 발음으로 일본어, 중국어, 러시아어를 입력합니다.
+한글로 일본어, 중국어, 러시아어를 입력하고 Windows 입력기를 단축키로 전환합니다.
 
-[Windows 설치기](https://github.com/luttechan/Lexift/releases/latest) / [공식 사이트](https://luttechan.github.io/lexift/) / [사용 설명서](https://luttechan.github.io/lexift/guide/1.4.1/ko.html)
+[Windows x64 다운로드](https://github.com/luttechan/Lexift/releases/download/v1.5.0/Lexift-1.5.0-Setup-x64.exe) / [공식 사이트](https://lutein-studio.org/lexift/) / [사용 설명서](https://lutein-studio.org/lexift/guide/)
 
-| 기능 | 기본 단축키 |
+| 단축키 | 기능 |
 | --- | --- |
-| 입력 언어 전환 | Caps + Q |
-| 일본어 | Caps + J |
-| 중국어 간체 | Caps + C |
-| 번체 / 주음부호 | Caps + T |
-| 러시아어 한글 / 로마자 | Caps + R |
+| Caps + Q | 입력기 전환 |
+| Caps + J | 일본어 |
+| Caps + C | 중국어 간체 |
+| Caps + T | 번체 → 주음부호 → 끄기 |
+| Caps + R | 한글 → 로마자 → 끄기 (러시아어 입력) |
+| Caps + 1~4 / 0 | 병음 성조 지정 / 해제 |
 
-프로그램 정보에서 **업데이트 확인**을 누르면 새 버전을 다운로드해 설치합니다. 기존 설정과 사용자 사전을 지우려면 설치기를 직접 실행해 초기화 설치를 선택하세요.
+방향키로 후보를 고른 뒤 **Space**나 **Enter**를 누르세요. 후보 번호로도 확정할 수 있습니다.
+
+## 1.5.0
+
+- 문자 도구에서 한영 자판 복원, 가나, 병음 등 17가지 변환을 지원합니다.
+- 사용자 사전을 검색하고 CSV나 JSON 파일로 옮길 수 있습니다.
+- 후보창과 알림 위치, 단축키, 테마를 설정할 수 있습니다.
+
+기존 사용자는 **프로그램 정보 → 업데이트 확인**에서 설치하세요. 초기화 설치를 선택하면 설정과 사용자 사전이 삭제됩니다.
+
+Windows 10/11 x64와 WebView2 Runtime이 필요합니다. 일본어 한자 후보는 Microsoft 일본어 IME를 사용합니다.
 
 ## 빌드
 
@@ -25,6 +36,4 @@ pnpm install --frozen-lockfile
 .\build.ps1 -RebuildEngine -Installer
 ```
 
-일반 실행에는 Windows 10/11 x64와 WebView2 Runtime이 필요합니다.
-
-MIT. Translation (JP) & QA: 루노.
+[MIT](LICENSE) / Translation (JP) & QA — 루노

@@ -1,4 +1,4 @@
-"""Experimental phonetic input. Not translation or unique reverse spelling."""
+"""Russian phonetic candidates for Hangul and Latin spelling."""
 import re,unicodedata as u
 
 KO_WORDS={
@@ -11,6 +11,14 @@ KO_WORDS={
 }
 EN_WORDS={'harasho':'хорошо','horosho':'хорошо','spasiba':'спасибо','druzya':'друзья','schastye':'счастье','zdravstvuyte':'здравствуйте','zdravstvuite':'здравствуйте'}
 EN_VARIANTS={
+    'tchaikovsky':('чайковский',), 'chaikovsky':('чайковский',), 'dmitry':('дмитрий',),
+    'alexey':('алексей',), 'alexander':('александр',), 'moscow':('москва',),
+    'podyezd':('подъезд',), 'obyekt':('объект',), 'obyavlenie':('объявление',),
+    'obyyom':('объём',), 'obyom':('объём','объем'), 'semya':('семья',),
+    'pyat':('пять',), 'sem':('семь',), 'vosem':('восемь',), 'desyat':('десять',),
+    'schastie':('счастье',), 'rossia':('россия',), 'yunost':('юность',),
+    'zhizn':('жизнь',), 'lyubov':('любовь',), 'noch':('ночь',),
+    'dozhd':('дождь',), 'malchik':('мальчик',), 'bolshoy':('большой',),
     'vse':('все','всё'), 'ves':('вес','весь'), 'vsyo':('всё','все'),
     'elka':('ёлка','елка'), 'ezh':('ёж','еж'), 'eshche':('ещё','еще'),
     'teply':('тёплый','теплый'), 'moe':('моё','мое'), 'tvoe':('твоё','твое'),
@@ -33,6 +41,11 @@ def normalized(text):
 
 def english(word):
     source=word.casefold();out='';i=0
+    # Quoted phrases retain punctuation. Inside a spelling, apostrophes and
+    # double quotes are still explicit soft and hard signs.
+    if len(word)>2 and word[0]==word[-1] and word[0] in (chr(34),chr(39)):
+        return [word[0]+v+word[-1] for v in english(word[1:-1])]
+
     while i<len(source):
         if source.startswith('iy',i) and i+2==len(source):out+='ий';i+=2;continue
         match=next(((key,value) for key,value in DIGRAPHS if source.startswith(key,i)),None)
@@ -45,6 +58,10 @@ def english(word):
     # precise spelling first and avoid combinations of speculative letters.
     if 'ё' in canonical:
         forms.append(canonical.replace('ё','е'))
+    if 'é' in source:
+        forms.insert(0,english(source.replace('é','е\u0301'))[0])
+    if source.endswith('yy') and len(source)>2:
+        forms.insert(0,out[:-2]+'ый')
     if word.isupper():
         forms=[form.upper() for form in forms]
     elif word[:1].isupper():
@@ -79,12 +96,45 @@ def korean(word):
     if word in KO_WORDS:values=[KO_WORDS[word]]+[v for v in values if v!=KO_WORDS[word]]
     return values[:12]
 
+def _tokens(text,source):
+    # Preserve punctuation around multiword quotations too. A standalone
+    # trailing apostrophe (zhizn') remains a literal soft sign.
+    quoted={}
+    if source=='en':
+        def protect(match):
+            left,right=match.span()
+            quoted[left]=quoted[right-1]=match.group()[0]
+            return match.group()
+        re.sub(r'''(?<!\w)(["'])(?:[^\n]*?)\1(?!\w)''',protect,text)
+    tokens=re.findall(r"[가-힣]+|[A-Za-zÀ-ž\u0361'\"]+|[^가-힣A-Za-zÀ-ž\u0361'\"]+",text)
+    if quoted:
+        # Split only at paired marks, without adding hidden sentinel characters.
+        chunks=[];last=0
+        for pos in sorted(quoted):
+            chunks.extend(re.findall(r"[가-힣]+|[A-Za-zÀ-ž\u0361'\"]+|[^가-힣A-Za-zÀ-ž\u0361'\"]+",text[last:pos]))
+            chunks.append(text[pos]);last=pos+1
+        chunks.extend(re.findall(r"[가-힣]+|[A-Za-zÀ-ž\u0361'\"]+|[^가-힣A-Za-zÀ-ž\u0361'\"]+",text[last:]))
+        tokens=chunks
+    return tokens
+
+def first_spelling(text):
+    """Convert a text field without multiplying candidate paths across words."""
+    # Keep original whitespace and symbols, including paired quotation marks.
+    text=text.replace('ʹ',"'").replace('ʺ','"').replace('ʼ',"'").replace('’',"'")
+    parts=[]
+    for word in _tokens(text,'en'):
+        if not re.search(r'[A-Za-zÀ-ž]',word):
+            parts.append(word)
+            continue
+        for offset in range(0,len(word),256):
+            parts.append(english(normalized(word[offset:offset+256]))[0])
+    return ''.join(parts)
+
 def candidates(text,source='ko'):
     text=normalized(text)
     if source not in ('ko','en'):raise ValueError('Unsupported Russian input source')
-    tokens=re.findall(r"[가-힣]+|[A-Za-zÀ-ž\u0361'\"]+|[^가-힣A-Za-zÀ-ž\u0361'\"]+",text)
     paths=['']
-    for token in tokens:
+    for token in _tokens(text,source):
         forms=korean(token) if source=='ko' and any('가'<=c<='힣' for c in token) else english(token) if source=='en' and re.search(r'[A-Za-zÀ-ž]',token) else [token]
         paths=list(dict.fromkeys(prefix+form for form in forms for prefix in paths))[:12]
     return paths if text.strip() else []

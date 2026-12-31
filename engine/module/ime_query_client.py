@@ -28,6 +28,7 @@ class QueryClient(QObject):
         self.buffer=b'';self.ready=False;self.closed=False;self.serial=0;self.pending=None
         self.trace=b'';self.recoveries=0;self.shared_desktop=False
         self.retry_private=False
+        self.warming=False
 
     def start(self):
         if self.closed:return
@@ -119,6 +120,9 @@ class QueryClient(QObject):
                         code & 0xffffffff,was_ready,self.shared_desktop,self.trace.decode('utf-8',errors='replace'))
         # The private desktop can have a different loaded-profile cache. A
         # missing profile there must be checked once on the shared desktop.
+        if self.warming:
+            # Only explicit conversion requests can fall back to the shared desktop.
+            self._fail('일본어 IME 프로필을 사용할 수 없습니다.');return
         if (code!=3 or (not was_ready and not self.shared_desktop)) and self.recoveries<2:
             self.recoveries+=1
             # Some Windows sessions disallow another desktop or cannot start

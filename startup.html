@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>Lexift</title>
+    <link rel="preload" as="font" type="font/woff2" href="/fonts/LexiftWordmark.woff2" crossorigin />
+    <link rel="stylesheet" href="/src/startup.css" />
+  </head>
+  <body data-tauri-drag-region>
+    <main role="status" aria-label="Lexift" data-tauri-drag-region>
+      <div class="splash-brand" aria-hidden="true">
+        <img class="splash-mark" width="70" height="70" src="/lexift-mark.svg" alt="" draggable="false" />
+        <span class="splash-wordmark"><span>L</span><span>e</span><span>x</span><span>i</span><span>f</span><span>t</span></span>
+      </div>
+      <div class="track" aria-hidden="true"></div>
+    </main>
+    <script type="module" src="/src/startup.ts"></script>
+  </body>
+</html>

@@ -8,6 +8,7 @@ class Notices(QObject):
     def __init__(self,publish):
         super().__init__()
         self.publish=publish
+        self.options={}
         self.kind=None
         self.revision=0
         self.presented=False
@@ -21,14 +22,21 @@ class Notices(QObject):
         # They must not replace its ON/OFF result or shorten its lifetime.
         if self.kind=='conversion' and kind in ('caps','cursor') and self.timer.isActive():
             return
+        from desktop_options import appearance
+        from i18n import language
+        if kind=='cursor' and not self.options.get('cursorNotice',True):return
+        if kind=='conversion':
+            if not self.options.get('conversionNotice',True):return
+            placement=self.options.get('noticePosition',placement)
+        if kind!='notification':duration=self.options.get('noticeDuration') or duration
         duration=max(500,min(int(duration),10000))
         self.timer.stop()
         self.revision+=1
         self.kind=kind
         self.presented=False
         self.duration=duration
-        self.publish('notice-popup',dict(visible=True,revision=self.revision,text=str(text),
-                                        title=str(title),placement=placement,kind=kind,duration=duration))
+        self.publish('notice-popup',dict(visible=True,uiLanguage=language(),revision=self.revision,text=str(text),
+                                        options=appearance(self.options),title=str(title),placement=placement,kind=kind,duration=duration))
         # A hidden/cold WebView may not be ready on the first event. Give it a
         # bounded delivery window, then measure visibility from its first paint.
         self.timer.start(duration+3500)

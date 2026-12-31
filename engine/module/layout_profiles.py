@@ -175,10 +175,18 @@ def first_run_slots(layouts: list[LayoutInfo]) -> list[dict[str, str]]:
     return initial_slots(layouts)[:1]
 
 
+def resolve_legacy_hkl(value, installed):
+    """Migrate an old 32-bit HKL only when it identifies a single loaded keyboard."""
+    if value in installed or len(value)>8:
+        return value
+    matches=[key for key in installed if key[-8:]==value.zfill(8)]
+    return matches[0] if len(matches)==1 else value
+
+
 def needs_first_run_setup(raw: object, layouts: list[LayoutInfo]) -> bool:
     """Respect existing profiles; reconfigure if every saved input method vanished."""
     available = {layout.hkl for layout in layouts}
-    return not any(slot["hkl"] in available for slot in sanitized_slots(raw))
+    return not any(resolve_legacy_hkl(slot["hkl"],available) in available for slot in sanitized_slots(raw))
 
 
 def installed_slots(raw: object, layouts: list[LayoutInfo]) -> list[dict[str, str]]:
@@ -190,6 +198,7 @@ def installed_slots(raw: object, layouts: list[LayoutInfo]) -> list[dict[str, st
     valid = {layout.hkl: layout for layout in layouts}
     result: list[dict[str, str]] = []
     for slot in sanitized_slots(raw):
+        slot = dict(slot,hkl=resolve_legacy_hkl(slot["hkl"],valid))
         layout = valid.get(slot["hkl"])
         if not layout:
             continue
@@ -210,9 +219,9 @@ def sanitized_slots(raw: object) -> list[dict[str,str]]:
         hkl = slot.get("hkl", "")
         if not isinstance(hkl, str) or not hkl or len(hkl)>16:
             continue
-        try:
-            int(hkl, 16)
-        except ValueError:
+        if any(c not in '0123456789ABCDEFabcdef' for c in hkl):
+            continue
+        if not isinstance(slot.get('name'),str):
             continue
         mode = str(slot.get("mode", "default"))[:32]
         if mode not in {"default","ko_hangul","ko_latin","ja_hiragana",
@@ -222,6 +231,8 @@ def sanitized_slots(raw: object) -> list[dict[str,str]]:
         name = str(slot.get("name", ""))[:32].strip()
         # Match the current pointer width; old 32-bit identifiers are accepted
         # and zero/sign-extended only when resolving Windows-provided profiles.
+        if not name or any(ord(c)<32 for c in name):
+            continue
         result.append({"hkl":hkl.upper(), "mode":mode, "name":name})
     return result
 

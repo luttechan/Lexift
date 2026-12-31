@@ -32,6 +32,44 @@ def request(action,payload=None,ok=True):
  raise AssertionError('Engine response timed out')
 try:
  state=request('get_state');assert state['diagnostic'] and not state['running'] and state['layouts']
+ from offline_tools import PAIRS
+ from desktop_options import DEFAULTS
+ assert state['options']==DEFAULTS
+ for tool,source,expected in PAIRS:
+  assert request('text_tool',dict(tool=tool,text=source))=={'text':expected},tool
+ request('text_tool',dict(tool='invalid',text='Test'),False)
+ request('text_tool',dict(tool='keys',text='가'*4097),False)
+ request('text_tool',dict(tool='keys',text=None),False)
+ changes=dict(preloadJapanese=False,theme='dark',reduceMotion=True,compact=True,autoCheck=False,selectorColumns=5,rememberSlot=True,
+  selectorTimeout=3,noticeDuration=1500,noticePosition='corner',conversionNotice=False,cursorNotice=False,
+  candidateRows=10,candidateWidth=520,candidateSize=22,showReading=False,showHint=False,wrap=False,
+  candidatePosition='above',japaneseFirst='kata',pinyinCandidate=True,russianSource='ru_en',traditionalSource='zh_bopomofo',cache=False)
+ assert set(changes)==set(DEFAULTS)
+ assert request('set_options',changes)['options']==changes
+ for invalid in [dict(theme='custom'),dict(wrap=1),dict(reduceMotion=False,candidateSize=19),dict(selectorColumns=100),dict(unknown=True)]:
+  request('set_options',invalid,False)
+ assert request('get_state')['options']==changes
+ request('clear_cache')
+ request('sample_sound')
+ assert request('set_options',DEFAULTS)['options']==DEFAULTS
+ original=state['shortcuts']
+ swapped=dict(original,ja=original['zh'],zh=original['ja'])
+ assert request('save_shortcuts',dict(shortcuts=swapped))['shortcuts']==swapped
+ request('save_shortcuts',dict(shortcuts=dict(swapped,selector=swapped['ru'])),False)
+ request('save_shortcuts',dict(shortcuts={'ja':swapped['ja']}),False)
+ assert request('get_state')['shortcuts']==swapped
+ assert request('save_shortcuts',dict(shortcuts=original))['shortcuts']==original
+ entries=[dict(keyword='Privet',language='ru_en',text='Привет!'),dict(keyword='프리벳',language='ru_ko',text='Добрый день!')]
+ entries.extend(dict(language=key,keyword='안녕',text='첫 줄\nSecond line') for key in ['ja','zh','zh_tw','zh_bopomofo'])
+ state=request('save_dictionary',dict(entries=entries))
+ assert state['dictionary'][0]['keyword']=='privet' and state['dictionary'][1:]==entries[1:]
+ request('save_dictionary',dict(entries=entries+[dict(entries[0],keyword='PRIVET')]),False)
+ assert len(request('get_state')['dictionary'])==6
+ for feature in state['features']:state=request('set_feature',dict(name=feature,enabled=False))
+ assert not any(state['features'].values())
+ request('set_enabled',dict(enabled=False))
+ assert request('set_enabled',dict(enabled=True))['enabled']
+ for feature in ('ja','zh','zh_tw','ru','selector'):request('set_feature',dict(name=feature,enabled=True))
  state=request('set_feature',dict(name='ja',enabled=False));assert not state['features']['ja']
  request('set_feature',dict(name='ja',enabled='false'),False)
  request('set_shortcut',dict(name='ja',mode='caps',key='Q'),False)
@@ -45,7 +83,7 @@ try:
  assert request('get_state')['dictionary']==entries[:1]
  layout=state['layouts'][0];slots=[dict(hkl=layout['hkl'],mode=layout['modes'][0]['value'],name='검증 입력기')]
  state=request('save_slots',dict(slots=slots));assert state['slots']==slots and not state['firstRun']
- assert state['version']=='1.4.1' and state['selectorRenderer']=='tauri'
+ assert state['version']=='1.5.0' and state['selectorRenderer']=='tauri'
  state=request('set_general',dict(capsNotice=False));assert state['general']['capsNotice'] is False
  state=request('set_enabled',dict(enabled=False))
  state=request('set_enabled',dict(enabled=True));assert state['general']['capsNotice'] is False
@@ -86,7 +124,7 @@ try:
  state=request('set_general',dict(language='ja'));assert state['language']=='ja'
  request('reset_defaults',dict(confirmed=False),False)
  state=request('reset_defaults',dict(confirmed=True));assert not state['dictionary'] and state['language']=='ko'
- assert state['general']['capsNotice'] is True
+ assert state['general']['capsNotice'] is True and state['options']==DEFAULTS
  request('execute',dict(command='do not execute'),False)
  assert request('convert_russian',dict(text='프리벳',source='ko'))['candidates'][0]=='привет'
  assert request('convert_russian',dict(text='privet',source='en'))['candidates'][0]=='привет'

@@ -9,3 +9,15 @@ verification/*.log
 verification/webview-*/
 portable/
 **/__pycache__/
+
+*.tsbuildinfo
+verification/
+engine/lab/build-cache/
+engine/test-results/
+engine/lab/ime_candidate_host.exe
+engine/module/kanashift_hooks.dll
+engine/module/lexift_keyboard.exe
+engine/module/*.lib
+zig-cache/
+src-tauri/gen/
+*.pdb

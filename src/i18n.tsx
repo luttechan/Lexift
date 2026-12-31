@@ -8,7 +8,7 @@ export function useT() {
   const language=useContext(Locale);
   return (key:string,values:Record<string,string|number>={})=>{
     let text=(catalog as Record<string,Record<string,string>>)[language]?.[key]||key;
-    for(const [name,value] of Object.entries(values))text=text.replaceAll(`{${name}}`,String(value));
+    for(const [name,value] of Object.entries(values))text=text.replaceAll(`{${name}}`,()=>String(value));
     return text;
   };
 }

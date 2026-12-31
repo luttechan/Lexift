@@ -70,6 +70,9 @@ class InlineMode(QObject):
         self.query = None
         self.engines = {}
         self.dictionary=None
+        self.options={}
+        self._dismissed_identity=None
+        self._last_ack=None
         self._paint_source = None
         self._shown_identity = None
         self._user_selected=False;self._updating_list=False
@@ -106,6 +109,10 @@ class InlineMode(QObject):
         self.watcher_health=QTimer(self);self.watcher_health.setSingleShot(True)
         self.watcher_health.setInterval(8000);self.watcher_health.timeout.connect(self._watcher_unresponsive)
         self._watcher_attempts=0;self._query_attempts=0;self._reported_errors=set()
+
+    def clear_cache(self):
+        for cache in self.caches.values():cache.clear()
+        self.last_query=None
 
     def _build(self):
         self.overlay = CandidateFrame()
@@ -156,6 +163,15 @@ class InlineMode(QObject):
             source=self._paint_source;self._paint_source=None
             self.presented.emit(source)
 
+    def warm_japanese(self):
+        # Only the dictionary service is warmed. No document watcher, hook,
+        # foreground window, or personal text is involved.
+        if self.enabled or 'ja' in self.engines or not self.options.get('preloadJapanese',False):return
+        if not host_path().is_file():return
+        try:self.prepare('ja')
+        except (OSError,RuntimeError):return
+        self.idle_release.start(30000)
+
     def prepare(self, language=None):
         if self.overlay is None and self.desktop_present is None:
             self._build()
@@ -173,6 +189,7 @@ class InlineMode(QObject):
             else:
                 from ime_query_client import QueryClient
                 client=QueryClient(host_path(),self)
+                client.warming=not self.enabled
             self.engines[name]=client
             client.result.connect(lambda serial,data,client=client:self._queried(client,data))
             client.failed.connect(lambda message,client=client,name=name:self._client_failed(name,client,message))
@@ -205,6 +222,7 @@ class InlineMode(QObject):
             return
         self.query=self.engines.get('ru' if self.language in ('ru_ko','ru_en') else 'ja' if self.language=='ja' else 'zh')
         if self.query is None:self.query_retry.start(1000)
+        elif self.language=='ja':self.query.warming=False
         self._search()
 
     def _report_recovery(self,message):
@@ -260,6 +278,7 @@ class InlineMode(QObject):
 
     def toggle(self, language='ja'):
         self.idle_release.stop()
+        self._dismissed_identity=None
         if language not in ('ja','zh','zh_tw','zh_bopomofo','ru_ko','ru_en'):
             raise ValueError('Unsupported conversion language')
         if self.enabled and self.language != language:
@@ -306,6 +325,9 @@ class InlineMode(QObject):
         self.paused=bool(paused)
         if self.watcher:self.watcher.write(b'PAUSE 1\n' if self.paused else b'PAUSE 0\n')
         if paused:
+            # Native PAUSE clears its observation list. A previous serial is
+            # no longer a legal replacement, even after returning to the box.
+            self.snapshot={};self._committed_identity=None;self._dismissed_identity=None
             self.debounce.stop()
             if self.query:self.query.cancel()
             self._hide()
@@ -314,11 +336,12 @@ class InlineMode(QObject):
 
     def close(self):
         self.watcher_retry.stop();self.query_retry.stop();self.watcher_health.stop()
-        self.idle_release.start()
+        self.idle_release.start(3000)
         guarded=self.pending_commit is not None
         self.pending_commit=None;self._committed_identity=None;self.commit_timer.stop()
         self.focus_guard.stop()
-        self.enabled=False; self.debounce.stop(); self._hide(); self.snapshot={}
+        self.enabled=False; self.paused=False; self.debounce.stop(); self._hide(); self.snapshot={}
+        self._dismissed_identity=None;self._last_ack=None
         if guarded:self.visibility_changed.emit(False)
         self.last_query=None; self.last_replace=None
         if self.query:
@@ -359,6 +382,8 @@ class InlineMode(QObject):
             # Preserve ON, discard stale work and never replay a commit.
             self.commit_timer.stop();self.pending_commit=None;self._committed_identity=None
             self.snapshot={};self.dismissed=None;self.debounce.stop();self._hide()
+            self.last_query=None;self._dismissed_identity=None;self._last_ack=None
+            if self.query:self.query.cancel()
             self.visibility_changed.emit(False);self.watcher_health.stop()
             process=self.watcher;self.watcher=None
             if process:process.kill()
@@ -367,7 +392,7 @@ class InlineMode(QObject):
             self.watcher_retry.start(min(30000,250*2**min(self._watcher_attempts,7)))
 
     def _check_focus(self):
-        if self.visible():
+        if self.visible() or self.desktop_frame is not None:
             from ime_windows import user32
             if user32.GetForegroundWindow()!=self.snapshot.get('hwnd'):
                 self._hide()
@@ -402,11 +427,17 @@ class InlineMode(QObject):
                 # pipe read (e.g. committing and quickly retyping the same word).
                 if (data.get('hwnd'),data.get('source'))!=self._committed_identity:
                     self._committed_identity=None
+                if (data.get('hwnd'),data.get('source'))!=getattr(self,'_dismissed_identity',None):
+                    self._dismissed_identity=None
                 latest=data
             elif data.get('event')=='replace':
                 if not self.pending_commit or data.get('serial')!=self.pending_commit['serial']:
                     continue
-                latest=None
+                # A newly typed token can precede the reply in the same pipe read.
+                # Keep only a genuinely newer, distinct observation.
+                if latest and (latest.get('serial',0)<=self.pending_commit['serial']
+                               or (latest.get('hwnd'),latest.get('source'))==self._committed_identity):
+                    latest=None
                 self.last_replace=data
                 if self.pending_commit and data.get('serial')==self.pending_commit['serial']:
                     self.pending_commit=None;self.commit_timer.stop()
@@ -420,8 +451,12 @@ class InlineMode(QObject):
             self.snapshot=latest; self.debounce.stop()
             if self.pending_commit or identity==self._committed_identity:
                 return
+            if identity==getattr(self,'_dismissed_identity',None):
+                self.dismissed=latest.get('serial');self._hide();return
             self.dismissed=None
             if self.enabled and latest.get('source') and not self.paused:
+                if getattr(self,'_shown_identity',None) and self._shown_identity!=identity:
+                    self._hide()
                 text=latest['source']
                 if text in self.cache:
                     self._show(self.cache[text])
@@ -446,6 +481,8 @@ class InlineMode(QObject):
             return  # An unfinished Hangul consonant is normal composition, not an engine failure.
         if text in self.cache:
             self._show(self.cache[text]); return
+        if self.dictionary and self.dictionary.lookup(self.language,text):
+            self._show({'kana':self.snapshot.get('kana') or text,'candidates':[],'preview':True})
         if self.query:
             if self.language=='ja':self.query.request(text)
             else:self.query.request(text,self.language)
@@ -460,13 +497,15 @@ class InlineMode(QObject):
         text=data.get('source','')
         if self.language=='ja' and data.get('candidates'):
             values=list(dict.fromkeys(data['candidates']+data.get('kana_variants',[])))
-            by_value=dict(zip(data['candidates'],data.get('readings',[])))
+            by_value={}
+            for value,form in zip(data['candidates'],data.get('readings') or []):
+                if form:by_value.setdefault(value,form)
             variants=data.get('kana_variants',[])
             data=dict(data,candidates=values,readings=[by_value.get(v,v if v in variants else data['kana']) for v in values])
-        self.last_query={'data':data}
+        self.last_query={'data':data} if self.options.get('cache',True) else None
         if data.get('candidates') or (self.dictionary and self.dictionary.lookup(self.language,text)):
-            if not data.get('partial'):
-                if len(self.cache)>=32:
+            if not data.get('partial') and self.options.get('cache',True):
+                if text not in self.cache and len(self.cache)>=32:
                     self.cache.pop(next(iter(self.cache)))
                 self.cache[text]=data
             if text==self.snapshot.get('source'):
@@ -475,17 +514,19 @@ class InlineMode(QObject):
     def _show(self, data):
         from candidate_delegate import ROW_HEIGHT
         from ime_windows import user32
+        from desktop_options import prefer_reading
+        data=prefer_reading(self.language,data,self.options)
         if self.dictionary:
             data=self.dictionary.merge(self.language,self.snapshot.get('source',''),data)
         if not self.enabled or self.paused or self.pending_commit or not self.snapshot.get('source') or self.dismissed==self.snapshot.get('serial'):
             return
         if (self.snapshot.get('hwnd'),self.snapshot.get('source'))==self._committed_identity:return
         if user32.GetForegroundWindow()!=self.snapshot.get('hwnd'):
-            return
+            self._hide();return
         indices=[n for n,v in enumerate(data['candidates']) if v and v not in ('単漢字...', '単漢字…')]
         values=[data['candidates'][n] for n in indices]
         if not values:
-            return
+            self._hide();return
         identity=(self.snapshot.get('hwnd'),self.snapshot['source'])
         if self.desktop_present is not None:
             self._show_desktop(data,indices,values,identity)
@@ -549,13 +590,16 @@ class InlineMode(QObject):
         else:self._user_selected=False
         readings=data.get('readings',[])
         alternatives=data.get('reading_alternatives',{})
+        if selected not in values:self._user_selected=False
         row=values.index(selected) if selected in values else 0
         if self.desktop_visible and not same_identity:
             self.desktop_visible=False
             self.visibility_changed.emit(False)
         self._shown_identity=identity
         next_frame=dict(
-            visible=True,revision=self.desktop_revision+1,source=self.snapshot['source'],language=self.language,
+            visible=True,revision=self.desktop_revision+1,source=self.snapshot['source'],language=getattr(self,'language','ja'),
+            options={k:v for k,v in getattr(self,'options',{}).items() if k in
+                     ('candidateRows','candidateWidth','candidateSize','candidatePosition','showReading','showHint','theme','reduceMotion')},
             readings=[' / '.join(alternatives.get(data['candidates'][n],[])) or
                       (readings[n] if n<len(readings) else data['kana']) for n in indices],
             values=values,row=row,hwnd=self.snapshot['hwnd'],serial=self.snapshot['serial'],
@@ -593,12 +637,15 @@ class InlineMode(QObject):
         if frame and frame['revision']==revision and frame['serial']==self.snapshot.get('serial') and (
                 user32.GetForegroundWindow()==frame['hwnd']):
             self.presentation_timer.stop()
+            if getattr(self,'_last_ack',None)==revision and self.desktop_visible:return
+            self._last_ack=revision
+            was_visible=self.desktop_visible
             self.desktop_visible=True
-            self.visibility_changed.emit(True)
+            if not was_visible:self.visibility_changed.emit(True)
             self.presented.emit(frame['source'])
 
     def desktop_pick(self,revision,row):
-        if self.desktop_frame and self.desktop_frame['revision']==revision and type(row) is int and (
+        if self.desktop_visible and self.desktop_frame and self.desktop_frame['revision']==revision and type(row) is int and (
                 0<=row<len(self.desktop_frame['values'])):
             self.desktop_frame['row']=row
             self.commit()
@@ -622,6 +669,7 @@ class InlineMode(QObject):
         if user32.GetForegroundWindow()!=self.snapshot.get('hwnd'):
             self._hide();return
         if key==0x1b:
+            self._dismissed_identity=(self.snapshot.get('hwnd'),self.snapshot.get('source'))
             self.dismissed=self.snapshot.get('serial'); self._hide()
         elif key in (0x0d,0x20):
             self.commit()
@@ -634,7 +682,9 @@ class InlineMode(QObject):
                 digit=key-(0x60 if key>=0x60 else 0x30)
                 self.desktop_pick(frame['revision'],(digit or 10)-1)
             elif key in (0x26,0x28):
-                frame['row']=(frame['row']+(-1 if key==0x26 else 1))%len(frame['values'])
+                row=frame['row']+(-1 if key==0x26 else 1)
+                count=len(frame['values'])
+                frame['row']=row%count if self.options.get('wrap',True) else max(0,min(count-1,row))
                 self._user_selected=True
                 self.desktop_present(frame)
         elif 0x30<=key<=0x39 or 0x60<=key<=0x69:
@@ -673,7 +723,9 @@ class InlineMode(QObject):
         if self.query:self.query.cancel()
         # The controller keeps Space guarded until the native replace reply.
         self.visibility_changed.emit(False)
-        self.watcher.write(f'REPLACE {self.snapshot["serial"]} {encoded}\n'.encode('ascii'))
+        message=f'REPLACE {self.snapshot["serial"]} {encoded}\n'.encode('ascii')
+        if self.watcher.write(message)!=len(message):
+            self._engine_failed('입력 연결을 다시 시도합니다.');return
         self.dismissed=self.snapshot.get('serial'); self._hide()
 
 

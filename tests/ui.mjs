@@ -86,7 +86,7 @@ try{
     await page.setViewportSize({width:1120,height:820});
   }
   await page.setViewportSize({width:390,height:844});await button('홈').click();check('Compact viewport has no overflow',await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));await capture('home-compact');
-  await page.setViewportSize({width:680,height:300});await page.goto(url+'/?selector&preview=1');await page.locator('.selector-tile').first().waitFor();await page.locator('.selector-tile').nth(1).click();check('React selector renders and updates selection',await page.locator('.selector-tile').nth(1).getAttribute('aria-pressed')==='true');
+  await page.setViewportSize({width:680,height:300});await page.goto(url+'/surfaces.html?selector&preview=1');await page.locator('.selector-tile').first().waitFor();await page.locator('.selector-tile').nth(1).click();check('React selector renders and updates selection',await page.locator('.selector-tile').nth(1).getAttribute('aria-pressed')==='true');
   const selectorSurface=page.locator('.selector-shell');
   await page.emulateMedia({reducedMotion:'no-preference'});
   check('Selector opens with a short animation and without a frame',
@@ -97,8 +97,33 @@ try{
   const selectorScrollbar=await scrollbars('.selector-shell');
   check('Selector uses a thin themed scrollbar',selectorScrollbar[0]==='thin'&&selectorScrollbar[1]!=='auto');
   await capture('selector-dark');await page.emulateMedia({colorScheme:'light'});await capture('selector-light');
-  await page.setViewportSize({width:520,height:350});await page.goto(url+'/?splash&preview=1');await page.evaluate(()=>document.fonts.ready);check('Splash shows the new mark and wordmark',await page.locator('.splash-wordmark').textContent()==='Lexift'&&await page.locator('.splash-mark').evaluate(img=>img.naturalWidth>0));await capture('splash-light');await page.emulateMedia({colorScheme:'dark'});await capture('splash-dark');
-  await page.setViewportSize({width:300,height:70});await page.goto(url+'/?notice-popup&preview=1');
+  await page.setViewportSize({width:520,height:350});
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  await page.goto(url+'/startup.html?splash&preview=1');
+  await page.evaluate(()=>document.fonts.ready);
+  check('Splash shows the mark and wordmark',await page.locator('.splash-wordmark').textContent()==='Lexift'&&await page.locator('.splash-mark').evaluate(img=>img.naturalWidth>0));
+  check('Splash loads the local display face',await page.evaluate(()=>document.fonts.check('880 56px LexiftWordmark','Lexift')));
+  const frame=time=>page.evaluate(time=>{
+    for(const animation of document.getAnimations()){animation.pause();animation.currentTime=time}
+    const mark=document.querySelector('.splash-mark'),rect=mark.getBoundingClientRect();
+    return {x:rect.left+rect.width/2,opacity:+getComputedStyle(mark).opacity,
+      letters:[...document.querySelectorAll('.splash-wordmark span')].map(span=>+getComputedStyle(span).opacity)};
+  },time);
+  const start=await frame(165);
+  check('Only the centered logo appears at first',Math.abs(start.x-260)<1&&start.opacity>.8&&start.letters.every(v=>v===0));
+  await capture('splash-mark');
+  const reveal=await frame(385);
+  check('Name reveals progressively from left to right',reveal.x<start.x&&reveal.letters[0]>.6&&reveal.letters[1]>reveal.letters[2]&&reveal.letters[3]===0);
+  await capture('splash-reveal');
+  check('All letters visible within 750 ms',(await frame(750)).letters.every(v=>v===1));
+  await capture('splash-light');await page.emulateMedia({colorScheme:'dark'});await frame(1160);await capture('splash-dark');
+  await page.emulateMedia({reducedMotion:'reduce'});
+  check('OS reduced motion shows the finished lockup',await page.evaluate(()=>!document.getAnimations().length));
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  await page.evaluate(()=>localStorage.setItem('lexift.reduce-motion','1'));await page.reload();
+  check('Saved app preference also skips the intro',await page.evaluate(()=>!document.getAnimations().length&&getComputedStyle(document.querySelector('.splash-wordmark span')).opacity==='1'));
+  await page.evaluate(()=>localStorage.removeItem('lexift.reduce-motion'));
+  await page.setViewportSize({width:300,height:70});await page.goto(url+'/surfaces.html?notice-popup&preview=1');
   await page.locator('.notice-icon svg').waitFor();
   check('Caps state is still visible with an icon',await page.getByRole('status').getByText('Caps Lock ON').isVisible());
   check('Notice animation respects reduced motion',await page.emulateMedia({reducedMotion:'reduce'}).then(()=>page.locator('.notice-popup').evaluate(element=>getComputedStyle(element).animationName==='none')));
@@ -109,14 +134,16 @@ try{
   }
   await capture('notice-dark');
   await page.setViewportSize({width:350,height:248});
-  await page.goto(url+'/?candidate&preview=1');
+  await page.goto(url+'/surfaces.html?candidate&preview=1');
   await page.locator('.candidate-row').first().waitFor();
   check('Japanese candidate uses local Pretendard JP glyphs',await usesJapaneseFont('.candidate-row [lang="ja"]'));
   check('Candidate list uses the same scrollbar as selector',
     JSON.stringify(await scrollbars('.candidate-list'))===JSON.stringify(selectorScrollbar));
+  await contrast('.candidate-row[aria-selected=true]');
+  await contrast('.candidate-row[aria-selected=false]');
   await capture('candidate-dark');
   await page.setViewportSize({width:1120,height:820});await page.goto(url+'/?preview=1');
-  check('Sidebar version reflects runtime version',await page.locator('.brand-version').textContent()==='v1.4.1');
+  check('Sidebar version reflects runtime version',await page.locator('.brand-version').textContent()==='v1.5.0');
   check('Version sits above logo without a badge',await page.locator('.sidebar-brand').evaluate(element=>{const version=element.querySelector('.brand-version'),logo=element.querySelector('img'),style=getComputedStyle(version);return style.borderTopWidth==='0px'&&style.backgroundColor==='rgba(0, 0, 0, 0)'&&version.getBoundingClientRect().bottom<=logo.getBoundingClientRect().top}));
   for(const scheme of ['light','dark']) {
     await page.emulateMedia({colorScheme:scheme});

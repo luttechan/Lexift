@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Lexift",
-  "version": "1.4.1",
+  "version": "1.5.0",
   "identifier": "com.luttetools.lexift.desktop",
   "build": {
     "beforeDevCommand": "pnpm dev",
@@ -14,7 +14,7 @@
       {
         "label": "splash",
         "title": "Lexift",
-        "url": "index.html?splash",
+        "url": "startup.html?splash",
         "width": 520,
         "height": 350,
         "center": true,
@@ -22,7 +22,7 @@
         "resizable": false,
         "alwaysOnTop": true,
         "skipTaskbar": true,
-        "backgroundColor": "#F5F5F7"
+        "backgroundColor": "#0B0D1B"
       },
       {
         "label": "main",
@@ -39,7 +39,7 @@
       {
         "label": "selector",
         "title": "Lexift Input",
-        "url": "index.html?selector",
+        "url": "surfaces.html?selector",
         "width": 640,
         "height": 350,
         "visible": false,
@@ -56,7 +56,7 @@
       {
         "label": "candidate",
         "title": "Lexift Candidates",
-        "url": "index.html?candidate",
+        "url": "surfaces.html?candidate",
         "width": 350,
         "height": 150,
         "visible": false,
@@ -71,7 +71,7 @@
       {
         "label": "notice-popup",
         "title": "Lexift Notice",
-        "url": "index.html?notice-popup",
+        "url": "surfaces.html?notice-popup",
         "width": 350,
         "height": 150,
         "visible": false,

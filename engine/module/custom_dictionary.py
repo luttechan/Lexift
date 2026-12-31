@@ -1,13 +1,19 @@
 """Small, explicit pronunciation overrides, stored separately from input history."""
-import json
+import json,re
 import unicodedata
 
 KEY='dictionary/entries_json'
 MAX_ENTRIES=1000
 
 
-def normalize(keyword):
-    return unicodedata.normalize('NFC',keyword.strip())
+LANGUAGES=('ja','zh','zh_tw','zh_bopomofo','ru_ko','ru_en')
+MAX_DICTIONARY_BYTES=15*1024*1024
+
+def normalize(keyword,language='ja'):
+    value=unicodedata.normalize('NFC',keyword.strip())
+    if language=='ru_en':
+        return value.replace('’',"'").replace('ʼ',"'").lower()
+    return value
 
 
 def validate(entries):
@@ -17,13 +23,19 @@ def validate(entries):
     for entry in entries:
         if not isinstance(entry,dict):
             raise ValueError('키워드와 대치할 텍스트를 입력하세요.')
-        keyword=normalize(str(entry.get('keyword','')))
-        text=str(entry.get('text','')).strip()
         lang=entry.get('language')
-        if (not keyword or len(keyword)>64 or not any('가'<=c<='힣' for c in keyword)
+        if not isinstance(entry.get('keyword'),str) or not isinstance(entry.get('text'),str):
+            raise ValueError('키워드와 대치할 텍스트를 입력하세요.')
+        keyword=normalize(entry['keyword'],lang)
+        text=entry['text'].strip()
+        if lang=='ru_en':
+            if len(keyword)>64 or not re.fullmatch(r"""(?=.*[a-z])[a-z'"]+""",keyword):
+                raise ValueError('영문 발음을 확인하세요.')
+        elif (not keyword or len(keyword)>64 or not any('가'<=c<='힣' for c in keyword)
                 or any(not ('가'<=c<='힣' or c=='-') for c in keyword)):
             raise ValueError('키워드는 한글과 -로 64자 이내로 입력하세요.')
-        if not text or len(text)>4096 or '\x00' in text or lang not in ('ja','zh','zh_tw','zh_bopomofo'):
+        if (not text or len(text)>4096 or lang not in LANGUAGES
+                or any(ord(c)<32 and c not in '\t\n\r' for c in text)):
             raise ValueError('대치할 텍스트와 언어를 확인하세요.')
         try:text.encode('utf-16-le')
         except UnicodeError:raise ValueError('대치할 텍스트와 언어를 확인하세요.')
@@ -31,6 +43,9 @@ def validate(entries):
         if identity in seen:
             raise ValueError('같은 언어에 동일한 키워드가 있습니다.')
         seen.add(identity);result.append(dict(keyword=keyword,text=text,language=lang))
+    # Leave room for layouts, translations and the JSON frame envelope.
+    if len(json.dumps(result,ensure_ascii=False,separators=(',',':')).encode())>MAX_DICTIONARY_BYTES:
+        raise ValueError('설정 데이터가 너무 큽니다.')
     return result
 
 
@@ -57,12 +72,12 @@ class CustomDictionary:
         self.store.sync()
         status=self.store.status()
         if getattr(status,'value',status)!=0:
-            self.store.setValue(KEY,old)
+            self.store.setValue(KEY,old);self.store.sync()
             raise OSError('사전을 저장하지 못했습니다.')
         self._install(entries);self.load_error=False
 
     def lookup(self,language,keyword):
-        return self.index.get((language,normalize(keyword)))
+        return self.index.get((language,normalize(keyword,language)))
 
     def merge(self,language,source,data):
         text=self.lookup(language,source)

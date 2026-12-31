@@ -29,7 +29,10 @@ def main():
     import app
     from PySide6.QtCore import QObject,Signal,QSettings,QTimer
     from PySide6.QtGui import QGuiApplication
-    from custom_dictionary import validate as validate_dictionary
+    from desktop_options import DEFAULTS,load_options,update_options,persist
+    from concurrent.futures import ThreadPoolExecutor
+    tools_pool=ThreadPoolExecutor(max_workers=1,thread_name_prefix='Lexift-Text')
+    tools_limit=threading.BoundedSemaphore(4)
     from layout_profiles import available_layouts,mode_options,sanitized_slots
     from hotkeys_windows import HotkeyBinding,MODES,KEY_LABELS
     from i18n import LANGUAGES,SUPPORTED,language,set_language,tr
@@ -101,7 +104,7 @@ def main():
     from ime_inline import inline_mode
     notices=Notices(event)
     mode=inline_mode()
-    mode.desktop_present=lambda frame:event('candidate',frame)
+    mode.desktop_present=lambda frame:event('candidate',dict(frame,uiLanguage=language()))
     app.Overlay=lambda:DesktopSelector(event)
     app.CapsLockIndicator=lambda parent:CapsIndicator(notices,parent)
     app.CursorIndicator=lambda:CursorIndicator(notices)
@@ -119,25 +122,49 @@ def main():
         def _show_conversion_notice(self,language,enabled):
             title=tr({'ja':'한일 변환','zh':'한중 변환','zh_tw':'번체 / 주음부호','zh_bopomofo':'주음부호','ru_ko':'한러 변환','ru_en':'영러 변환'}[language])
             notices.show(title+('  ON' if enabled else '  OFF'),'conversion','bottom',1500)
+            event('mode',dict(language=language if enabled else ''))
         def _prepare_quit_dialog(self):pass
         def show_window(self,page=0):
             self.overlay.hide();self.overlay._selection_revision+=1;self._cancel_switch()
             event('navigate',dict(page=int(page) if isinstance(page,int) else 0))
         def request_quit(self):
             self.overlay.hide();event('confirm-quit',{})
+        def _prepare_engines(self):
+            if (args.diagnostic or self._stopping or not self._running or self.first_run
+                or not self._enabled or not self.features['ja'] or not mode.options.get('preloadJapanese')):return
+            if any(layout.family=='japanese' for layout in available_layouts()):mode.warm_japanese()
         def _start_hook(self,**kwargs):
-            if not args.diagnostic:super()._start_hook(**kwargs)
+            if not args.diagnostic:
+                was_running=self._running
+                super()._start_hook(**kwargs)
+                if self._running and not was_running:self._engine_prepare_timer.start(350)
         def set_enabled(self,enabled):
+            if enabled and not self._enabled:self.startup_error=''
             if args.diagnostic:
                 self._enabled=bool(enabled);self.publish()
             else:super().set_enabled(enabled)
             self.caps_indicator.set_enabled(not args.diagnostic and self._enabled and self.store.value("general/caps_notice",True,type=bool))
         def _keyboard_ready(self,error):
-            self.startup_error=error;super()._keyboard_ready(error);self.publish()
+            self.startup_error=error;super()._keyboard_ready(error)
+            if self._enabled and not self.first_run and any(self.features.values()) and not self._running and not self._hook_warming:
+                self.startup_error=error or tr('단축키 연결 실패')
+            self.publish()
+        def update_options(self,options):
+            previous=mode.options.get('preloadJapanese',False)
+            self.options=mode.options=notices.options=self.overlay.options=options
+            if not options['preloadJapanese'] and not mode.enabled and 'ja' in mode.engines:mode.release('ja')
+            if options['preloadJapanese'] and not previous and self._running:self._engine_prepare_timer.start(350)
+            if not options['cache']:mode.clear_cache()
+            if not options['cursorNotice']:notices.hide('cursor')
+            if not options['conversionNotice']:notices.hide('conversion')
+            if mode.enabled and mode.snapshot.get('source'):mode._search()
+            if self.overlay.isVisible():self.overlay.hide()
         def _sync_enabled_ui(self):
             if hasattr(self,'updater'):self.publish()
         def _rebuild_window(self,code,**kwargs):
-            set_language(code);self.store.setValue('general/ui_language',code);self.store.sync();self.overlay.retranslate();self._style_tray_menu();self.publish()
+            set_language(code);self.store.setValue('general/ui_language',code);self.store.sync()
+            if kwargs.get('preserve_edits') is False:self.update_options(DEFAULTS.copy())
+            self.overlay.retranslate();self._style_tray_menu();self.publish()
         def check_updates(self):event('navigate',dict(page=3,update=True))
         def publish(self):
             event('state',snapshot(self))
@@ -154,11 +181,12 @@ def main():
         layouts=available_layouts()
         shortcuts={name:dict(mode=binding.mode,key=binding.key) for name,binding in [('selector',c.binding),('ja',c.ime_binding),('zh',c.chinese_binding),('zh_tw',c.traditional_binding),('ru',c.russian_binding)]}
         ready=args.diagnostic or c.first_run or not c._enabled or not any(c.features.values()) or c._running
-        return dict(conversionMode=mode.language if mode.enabled else "",selectorRenderer="tauri",lastSelection=c.last_selection,version=app.VERSION,connected=True,diagnostic=args.diagnostic,status='error' if c.startup_error else 'ready' if ready else 'starting',error=c.startup_error,enabled=c._enabled,running=c._running,firstRun=c.first_run,language=language(),features=c.features.copy(),shortcuts=shortcuts,slots=c.slots,layouts=[dict(hkl=x.hkl,name=x.name,tag=x.tag,family=x.family,modes=[dict(value=value,label=tr(label)) for value,label in mode_options(x)]) for x in layouts],dictionary=c.custom_dictionary.entries,general=dict(showDashboard=c.store.value('general/show_dashboard',True,type=bool),startNotice=c.store.value('general/start_notice',True,type=bool),sound=c.store.value('general/sound',True,type=bool),autoStart=app.startup_enabled(),capsNotice=c.store.value("general/caps_notice",True,type=bool)),languages=[dict(value=code,label=name) for code,name in LANGUAGES],translations={key:tr(key) for key in translation_keys})
+        return dict(options=c.options.copy(),dictionaryError=c.custom_dictionary.load_error,conversionMode=mode.language if mode.enabled else "",selectorRenderer="tauri",lastSelection=c.last_selection,version=app.VERSION,connected=True,diagnostic=args.diagnostic,status='error' if c.startup_error else 'ready' if ready else 'starting',error=c.startup_error,enabled=c._enabled,running=c._running,firstRun=c.first_run,language=language(),features=c.features.copy(),shortcuts=shortcuts,slots=c.slots,layouts=[dict(hkl=x.hkl,name=x.name,tag=x.tag,family=x.family,modes=[dict(value=value,label=tr(label)) for value,label in mode_options(x)]) for x in layouts],dictionary=c.custom_dictionary.entries,general=dict(showDashboard=c.store.value('general/show_dashboard',True,type=bool),startNotice=c.store.value('general/start_notice',True,type=bool),sound=c.store.value('general/sound',True,type=bool),autoStart=app.startup_enabled(),capsNotice=c.store.value("general/caps_notice",True,type=bool)),languages=[dict(value=code,label=name) for code,name in LANGUAGES],translations={key:tr(key) for key in translation_keys})
 
     event('status',dict(stage='connecting',message='단축키와 입력 환경을 연결하고 있습니다.'))
     controller=Controller(qt)
     controller._window=View()
+    controller.update_options(load_options(controller.store))
     if args.diagnostic:controller.caps_indicator.stop()
     if not controller.first_run:controller._start_hook(notify=True)
     controller.publish()
@@ -223,16 +251,39 @@ def main():
             name=payload.get('name')
             if name not in c.features:raise UserError('지원하지 않는 기능입니다.')
             c.set_feature_enabled(name,boolean(payload.get('enabled')))
-        elif action=='set_shortcut':
-            name=payload.get('name')
-            if name not in ('selector','ja','zh','zh_tw','ru'):raise UserError('단축키 기능을 확인하세요.')
-            binding=HotkeyBinding(payload.get('mode',''),payload.get('key',''))
-            others={n:b for n,b in [('selector',c.binding),('ja',c.ime_binding),('zh',c.chinese_binding),('zh_tw',c.traditional_binding),('ru',c.russian_binding)] if n!=name}
-            if binding in others.values() or (c.features['tone'] and binding.mode=='caps' and binding.key in '01234'):raise UserError('이미 사용 중인 단축키입니다.')
-            {'selector':c.change_shortcut,'ja':c.change_ime_shortcut,'zh':c.change_chinese_shortcut,'zh_tw':c.change_traditional_shortcut,'ru':c.change_russian_shortcut}[name](binding)
+        elif action in ('set_shortcut','save_shortcuts'):
+            keys=('selector','ja','zh','zh_tw','ru')
+            bindings=dict(zip(keys,(c.binding,c.ime_binding,c.chinese_binding,c.traditional_binding,c.russian_binding)))
+            if action=='set_shortcut':
+                name=payload.get('name')
+                if name not in bindings:raise UserError('단축키 기능을 확인하세요.')
+                bindings[name]=HotkeyBinding(payload.get('mode',''),payload.get('key',''))
+            else:
+                data=payload.get('shortcuts')
+                if not isinstance(data,dict) or set(data)!=set(keys):raise UserError('단축키 기능을 확인하세요.')
+                for key in keys:
+                    item=data[key]
+                    if not isinstance(item,dict):raise UserError('단축키 기능을 확인하세요.')
+                    bindings[key]=HotkeyBinding(item.get('mode'),item.get('key'))
+            c.apply_bindings(bindings.values())
+        elif action=='set_options':
+            options=update_options(c.options,payload)
+            persist(c.store,options)
+            c.update_options(options)
+        elif action=='clear_cache':
+            mode.clear_cache()
+        elif action=='sample_notice':
+            notices.show('Lexift  ON','conversion','bottom',1500)
+        elif action=='sample_sound':
+            if not args.diagnostic:c._sound()
         elif action=='save_slots':
             slots=payload.get('slots');available={x.hkl:x for x in available_layouts()}
             if not isinstance(slots,list) or not 1<=len(slots)<=15:raise UserError('입력기는 1개에서 15개까지 등록할 수 있습니다.')
+            for row in slots:
+                if (not isinstance(row,dict) or row.get('hkl') not in available
+                        or row.get('mode') not in {v for v,_ in mode_options(available[row['hkl']])}
+                        or not isinstance(row.get('name'),str) or len(row['name'])>32):
+                    raise UserError('입력기 정보를 확인하세요.')
             checked=sanitized_slots(slots)
             if len(checked)!=len(slots):raise UserError('입력기 정보를 확인하세요.')
             for slot in checked:
@@ -240,7 +291,9 @@ def main():
                 if not slot['name']:raise UserError('입력기 이름을 입력하세요.')
             c.save_slots(checked);c.overlay.prepare_slots(c.slots)
         elif action=='save_dictionary':
-            c.custom_dictionary.replace(validate_dictionary(payload.get('entries')))
+            if c.custom_dictionary.load_error and payload.get('confirmed') is not True:
+                raise UserError('기존 사전을 읽지 못했습니다.')
+            c.custom_dictionary.replace(payload.get('entries'))
             from ime_inline import inline_mode
             if inline_mode().enabled:inline_mode()._search()
         elif action=='set_general':
@@ -250,13 +303,18 @@ def main():
                 if key=='language':
                     if value not in SUPPORTED:raise UserError('지원하지 않는 언어입니다.')
                 else:boolean(value)
-            for key,value in payload.items():
-                if key=='language':
-                    if value not in SUPPORTED:raise UserError('지원하지 않는 언어입니다.')
-                    c._rebuild_window(value)
-                elif key=='autoStart':app.set_startup_enabled(boolean(value))
-                else:c.store.setValue('general/'+allowed[key],boolean(value))
+            old={key:c.store.value('general/'+stored,True,type=bool) for key,stored in allowed.items() if key in payload}
+            startup=app.startup_enabled() if 'autoStart' in payload else None
+            if startup is not None:app.set_startup_enabled(payload['autoStart'])
+            for key in old:c.store.setValue('general/'+allowed[key],payload[key])
             c.store.sync()
+            status=c.store.status()
+            if getattr(status,'value',status)!=0:
+                for key,value in old.items():c.store.setValue('general/'+allowed[key],value)
+                c.store.sync()
+                if startup is not None:app.set_startup_enabled(startup)
+                raise UserError('저장하지 못했습니다.')
+            if 'language' in payload:c._rebuild_window(payload['language'])
             c.caps_indicator.set_enabled(not args.diagnostic and c._enabled and c.store.value('general/caps_notice',True,type=bool))
         elif action=='reset_defaults':
             if payload.get('confirmed') is not True:raise UserError('기본값 복원을 확인하세요.')
@@ -277,6 +335,18 @@ def main():
             if type(request_id) is not int or not 0<request_id<2**53:raise UserError('잘못된 요청 번호입니다.')
             action=message.get('action');payload=message.get('payload',{})
             if not isinstance(action,str) or not isinstance(payload,dict):raise UserError('잘못된 요청입니다.')
+            if action=='text_tool':
+                if not tools_limit.acquire(blocking=False):raise UserError('요청이 많습니다. 잠시 후 다시 시도하세요.')
+                def convert():
+                    try:
+                        from text_tools import transform
+                        result=transform(payload.get('tool'),payload.get('text'))
+                        send(dict(id=request_id,ok=True,data={'text':result}))
+                    except Exception:
+                        send(dict(id=request_id,ok=False,error=tr('입력 내용을 확인하세요.')))
+                    finally:tools_limit.release()
+                tools_pool.submit(convert)
+                return
             if action in ('check_update','prepare_update'):
                 def update():
                     try:
@@ -307,6 +377,7 @@ def main():
     threading.Thread(target=read,daemon=True,name='Lexift-DesktopRequests').start()
     qt.aboutToQuit.connect(controller._shutdown_keyboard)
     result=qt.exec()
+    tools_pool.shutdown(wait=False,cancel_futures=True)
     controller.tray.hide();controller.caps_indicator.stop();controller._shutdown_keyboard()
     if mutex:kernel.CloseHandle(ctypes.c_void_p(mutex))
     if diagnostic_folder:diagnostic_folder.cleanup()

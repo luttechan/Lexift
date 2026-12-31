@@ -11,10 +11,27 @@ const listener=net.createServer();await new Promise(done=>listener.listen(0,'127
 const target=process.argv.includes('--release')?'release':'debug';
 const executable=process.env.LEXIFT_NATIVE_EXE||join(root,'src-tauri/target/x86_64-pc-windows-msvc',target,'lexift-desktop.exe');
 const env={...process.env,NO_PROXY:'localhost,127.0.0.1',LEXIFT_TEST_CDP_PORT:String(port),WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:`--remote-debugging-port=${port}`,WEBVIEW2_USER_DATA_FOLDER:profile};
-const started=performance.now();const child=spawn(executable,['--diagnostic'],{env,windowsHide:true,stdio:['ignore','pipe','pipe']});let log='';child.stdout.on('data',data=>log+=data);child.stderr.on('data',data=>log+=data);
+const background=process.argv.includes('--background');
+const started=performance.now();
+let launched=started;
+const child=spawn(executable,background?['--diagnostic','--background']:['--diagnostic'],{env,windowsHide:true,stdio:['ignore','pipe','pipe']});let log='';child.stdout.on('data',data=>log+=data);child.stderr.on('data',data=>log+=data);
 const endpoint=`http://127.0.0.1:${port}`;let browser;
 try {
   await writeFile(join(root,`verification/native-${target}-process.json`),JSON.stringify({pid:child.pid,port,executable,profile}));
+  if(background){
+    await new Promise(done=>setTimeout(done,4200));
+    assert.equal(child.exitCode,null,'Silent mode must keep its tray controller running');
+    let opened=false;
+    try{opened=(await fetch(endpoint+'/json/version')).ok}catch{}
+    assert(!opened,'Silent launch must not start hidden browser processes');
+    launched=performance.now();
+    const second=spawn(executable,['--diagnostic'],{env,windowsHide:true,stdio:'ignore'});
+    const code=await new Promise((resolve,reject)=>{
+      const timeout=setTimeout(()=>{second.kill();reject(Error('Second launch started a second controller'))},8000);
+      second.once('exit',code=>{clearTimeout(timeout);resolve(code)});
+    });
+    assert.equal(code,0);
+  }
   let online=false,lastError='';
   for(let n=0;n<300;n++){if(child.exitCode!==null)throw Error(`Desktop exited (${child.exitCode}): ${log}`);try{const response=await fetch(endpoint+'/json/version');if(response.ok){online=true;break}}catch(error){lastError=String(error.cause||error)}await new Promise(done=>setTimeout(done,100));}
   assert(online,'WebView2 debug endpoint did not initialize: '+lastError);
@@ -29,7 +46,16 @@ try {
   for(let n=0;n<150;n++){page=context.pages().find(p=>p.url().includes('tauri.localhost')&&!new URL(p.url()).search);if(page)break;await new Promise(done=>setTimeout(done,100));}
   assert(page,`Main WebView not found: ${context.pages().map(p=>p.url()).join(',')}`);
   await page.getByRole('heading',{name:'홈',exact:true}).waitFor({timeout:25000});
-  const firstReadyMs=Math.round(performance.now()-started);
+  const firstReadyMs=Math.round(performance.now()-launched);
+  async function surface(name){
+    const until=performance.now()+6000;
+    while(performance.now()<until){
+      const child=context.pages().find(p=>p.url().includes('?'+name));
+      if(child)return child;
+      await new Promise(done=>setTimeout(done,30));
+    }
+    throw Error('Missing WebView: '+name);
+  }
   const rpc=(action,payload={})=>page.evaluate(({action,payload})=>window.__TAURI_INTERNALS__.invoke('engine_command',{action,payload}),{action,payload});
   const nativeVisibility=async(visible)=>{
     let snapshot;
@@ -41,8 +67,14 @@ try {
     assert.fail(`Native selector visibility should be ${visible}: ${JSON.stringify(snapshot)}`);
   };
   const state=await rpc('get_state');assert(state.connected&&state.diagnostic&&!state.running);
+  if(process.argv.includes('--screens')){
+    const {captureScreens}=await import('./screens.mjs');
+    await captureScreens(page,rpc,state,root);
+    await page.evaluate(()=>window.__TAURI_INTERNALS__.invoke('quit_app')).catch(()=>{});
+    await Promise.race([new Promise(done=>child.once('exit',done)),new Promise(done=>setTimeout(done,3000))]);
+  }else{
   const checks=['Real Tauri IPC connected to frozen engine','Diagnostic mode installs no global keyboard hooks'];
-  assert.equal(state.version,'1.4.1');
+  assert.equal(state.version,'1.5.0');
   assert.deepEqual(state.shortcuts.ja,{mode:'caps',key:'J'});
   checks.push('Frozen engine uses the new Caps J Japanese default');
   await page.screenshot({path:join(root,`verification/native-${target}-dashboard.png`)});
@@ -52,8 +84,8 @@ try {
   assert(badUrl);checks.push('Host rejects arbitrary external destinations');
   await page.getByRole('button',{name:'사용자 사전',exact:true}).click();await page.getByRole('button',{name:'단어 추가',exact:true}).first().click();
   await page.getByLabel('키워드 1',{exact:true}).fill('도쿄');await page.getByLabel('대치할 텍스트 1',{exact:true}).fill('東京');await page.getByRole('button',{name:'저장',exact:true}).click();
-  await page.waitForFunction(async()=>{const state=await window.__TAURI_INTERNALS__.invoke('engine_command',{action:'get_state',payload:{}});return state.dictionary.length===1});
-  assert((await rpc('get_state')).dictionary[0].text==='東京');checks.push('React form persists through native IPC and frozen settings engine');
+  await page.locator('.save-page:disabled').waitFor({timeout:4000});
+  assert.deepEqual((await rpc('get_state')).dictionary,[{keyword:'도쿄',text:'東京',language:'ja'}]);checks.push('React form persists through native IPC and frozen settings engine');
   await page.getByRole('button',{name:'단축키',exact:true}).click();await page.getByLabel('한일 변환 키',{exact:true}).selectOption('Q');
   assert(await page.locator('.shortcut-editor').nth(1).getByRole('button',{name:'적용',exact:true}).isDisabled());checks.push('Native UI blocks shortcut conflicts');
   await page.getByRole('button',{name:'일반 설정',exact:true}).click();await page.getByRole('button',{name:'기본값',exact:true}).click();await page.getByRole('dialog').waitFor();await page.keyboard.press('Escape');assert(await page.getByRole('dialog').count()===0);assert((await rpc('get_state')).dictionary.length===1);checks.push('Native reset dialog cancels without losing data');
@@ -61,7 +93,7 @@ try {
   const layouts=state.layouts.slice(0,2);
   await rpc('save_slots',{slots:layouts.map((layout,index)=>({hkl:layout.hkl,mode:layout.modes[0].value,name:`Test ${index+1}`}))});
   const frame=await rpc('diagnostic_selector',{open:true});
-  const selector=context.pages().find(p=>p.url().includes('selector'));assert(selector);
+  const selector=await surface('selector');
   await selector.locator('.selector-tile').first().waitFor();
   await page.waitForFunction(async()=>Boolean((await window.__TAURI_INTERNALS__.invoke('selector_snapshot')).nativeVisible));
   const selectorWindow=await page.evaluate(()=>window.__TAURI_INTERNALS__.invoke('selector_snapshot'));
@@ -83,8 +115,8 @@ try {
     const closed=await rpc('diagnostic_selector',{toggle:true});assert(!closed.visible);await nativeVisibility(false);
   }
   checks.push('Caps+Q controller path physically opens and closes the menu for three consecutive cycles');
-  const candidate=context.pages().find(p=>p.url().includes('?candidate'));
-  const notice=context.pages().find(p=>p.url().includes('?notice-popup'));
+  const candidate=await surface('candidate');
+  const notice=await surface('notice-popup');
   assert(candidate&&notice);
   const noticeErrors=[];
   notice.on('pageerror',error=>noticeErrors.push(String(error.stack||error)));
@@ -115,7 +147,7 @@ try {
   checks.push('Background startup memory policy returns to normal on main-window display');
   const menuTimings=await page.evaluate(async()=>{
     const timings=[];
-    for(const [label,title] of [['입력 언어','입력 언어'],['단축키','단축키'],['사용자 사전','사용자 사전'],['일반 설정','일반 설정'],['프로그램 정보','프로그램 정보'],['홈','홈']]) {
+    for(const [label,title] of [['입력 언어','입력 언어'],['단축키','단축키'],['사용자 사전','사용자 사전'],['문자 도구','문자 도구'],['화면과 입력','화면과 입력'],['일반 설정','일반 설정'],['프로그램 정보','프로그램 정보'],['홈','홈']]) {
       const started=performance.now();
       const elapsed=await new Promise((resolve,reject)=>{
         const observer=new MutationObserver(()=>{
@@ -144,6 +176,12 @@ try {
   assert(candidateGeometry.scrollHeight<=candidateGeometry.listHeight,JSON.stringify(candidateGeometry));
   await candidate.screenshot({path:join(root,'verification/native-candidate-light.png')});
   await candidate.emulateMedia({colorScheme:'dark'});
+  const immediate=await candidate.locator('.candidate-row[aria-selected="true"]').evaluate(row=>{
+    const style=getComputedStyle(row);
+    return [style.transitionDuration,style.backgroundColor,style.color];
+  });
+  assert.deepEqual(immediate,['0s','rgb(66, 54, 94)','rgb(227, 201, 255)']);
+  checks.push('Candidate theme and selection have full contrast on the first frame');
   await candidate.screenshot({path:join(root,'verification/native-candidate-dark.png')});
   await rpc('diagnostic_popup',{surface:'candidate',visible:false});
   await popupVisibility(candidate,false);
@@ -199,7 +237,9 @@ try {
   if(child.exitCode===null)await Promise.race([new Promise(done=>child.once('exit',done)),new Promise((_,reject)=>setTimeout(()=>reject(Error('Desktop did not exit')),10000))]);
   assert.equal(child.exitCode,0);
   checks.push('The power button cancels safely and exits the actual app after confirmation');
-  const report={passed:true,target,firstReadyMs,checks,diagnostic:true,externalInputSent:false};await writeFile(join(root,`verification/native-${target}.json`),JSON.stringify(report,null,2));console.log(JSON.stringify(report));
+  if(background)checks.push('A tray-only launch creates no WebViews and a second launch opens the same controller');
+  const report={passed:true,target,background,firstReadyMs,checks,diagnostic:true,externalInputSent:false};await writeFile(join(root,`verification/native-${background?'background':target}.json`),JSON.stringify(report,null,2));console.log(JSON.stringify(report));
+  }
 } finally {
   if(browser)await browser.close().catch(()=>{});
   if(child.exitCode===null)child.kill();

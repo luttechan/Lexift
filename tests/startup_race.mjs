@@ -14,14 +14,14 @@ try {
   const page=await browser.newPage();
   await page.addInitScript(()=>{
    window.isTauri=true;window.callbacks={};window.handlers={};window.pending=[];window.installRequests=[];window.quitRequests=0;
-   window.readyState={version:'1.4.1',connected:true,diagnostic:false,status:'ready',error:'',enabled:true,running:true,firstRun:false,language:'ko',features:{selector:true,ja:true,zh:true,zh_tw:true,ru:true,tone:false},shortcuts:Object.fromEntries(['selector','ja','zh','zh_tw','ru'].map((key,index)=>[key,{mode:'caps',key:['Q','J','C','T','R'][index]}])),slots:[],layouts:[],dictionary:[],general:{showDashboard:true,startNotice:false,sound:false,autoStart:false,capsNotice:false},languages:[{value:'ko',label:'한국어'}],translations:{}};
+   window.readyState={version:'1.5.0',connected:true,diagnostic:false,status:'ready',error:'',enabled:true,running:true,firstRun:false,language:'ko',features:{selector:true,ja:true,zh:true,zh_tw:true,ru:true,tone:false},shortcuts:Object.fromEntries(['selector','ja','zh','zh_tw','ru'].map((key,index)=>[key,{mode:'caps',key:['Q','J','C','T','R'][index]}])),slots:[],layouts:[],dictionary:[],general:{showDashboard:true,startNotice:false,sound:false,autoStart:false,capsNotice:false},languages:[{value:'ko',label:'한국어'}],translations:{}};
    window.__TAURI_INTERNALS__={
     transformCallback(callback){const id=Object.keys(window.callbacks).length+1;window.callbacks[id]=callback;return id},unregisterCallback(){},
     async invoke(command,args){
      if(command==='plugin:event|listen'){(window.handlers[args.event]??=[]).push(window.callbacks[args.handler]);return args.handler}
      if(command==='plugin:event|unlisten'||command==='ui_ready')return;
      if(command==='engine_command'&&args.action==='get_state')return new Promise((resolve,reject)=>window.pending.push({resolve,reject}));
-     if(command==='engine_command'&&args.action==='check_update')return {version:'1.4.1',available:false,installable:false};
+     if(command==='engine_command'&&args.action==='check_update')return {version:'1.5.0',available:false,installable:false};
      if(command==='install_update')return new Promise((resolve,reject)=>window.installRequests.push({resolve,reject}));
      if(command==='quit_app'){window.quitRequests++;return;}
      throw Error(command);
@@ -53,7 +53,7 @@ try {
    assert(await page.getByRole('button',{name:'다운로드',exact:true}).isVisible());
    await page.evaluate(()=>{for(const handler of window.handlers['engine-navigate'])handler({payload:{page:3,update:true}})});
    await page.waitForFunction(()=>window.installRequests.length===1);
-   await page.evaluate(()=>window.installRequests.shift().resolve({version:'1.4.1',available:false,installable:true}));
+   await page.evaluate(()=>window.installRequests.shift().resolve({version:'1.5.0',available:false,installable:true}));
    await page.getByText('최신 버전입니다.',{exact:true}).waitFor();
    checks.push('App and tray commands start installation directly and show progress, failure, and current release');
    await page.locator('.window-power').click();

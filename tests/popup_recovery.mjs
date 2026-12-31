@@ -27,7 +27,7 @@ try {
     }
    };
   });
-  await page.goto(`http://127.0.0.1:${server.address().port}/?${surface}`);
+  await page.goto(`http://127.0.0.1:${server.address().port}/surfaces.html?${surface}`);
   await page.waitForFunction(()=>!!window.testListener);
   const emit=frame=>page.evaluate(({frame,surface})=>{if(frame.generation>window.testSnapshot.generation||(frame.generation===window.testSnapshot.generation&&frame.revision>=window.testSnapshot.revision))window.testSnapshot=frame;window.testListeners[`engine-${surface}`]({event:`engine-${surface}`,id:1,payload:frame})},{frame,surface});
   assert.deepEqual(await page.evaluate(()=>Object.keys(window.testListeners)),[`engine-${surface}`]);

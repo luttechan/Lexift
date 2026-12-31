@@ -1,10 +1,10 @@
-import { invoke, isTauri } from '@tauri-apps/api/core';
-import type { Snapshot } from './types';
+import { invoke } from '@tauri-apps/api/core';
+import { native, preview } from './runtime';
+export { native, preview, host } from './runtime';
+import { defaults,type Snapshot } from './types';
 
-export const native = isTauri();
-export const preview = !native && new URLSearchParams(location.search).has('preview');
 const seed: Snapshot = {
-  version: '1.4.1', connected: false, diagnostic: true, status: 'ready', error: '', enabled: true, running: false, firstRun: false, language: 'ko',
+  options:{...defaults}, version: '1.5.0', connected: false, diagnostic: true, status: 'ready', error: '', enabled: true, running: false, firstRun: false, language: 'ko',
   features: {selector:true,ja:true,zh:true,zh_tw:true,ru:true,tone:false},
   shortcuts: {selector:{mode:'caps',key:'Q'},ja:{mode:'caps',key:'J'},zh:{mode:'caps',key:'C'},zh_tw:{mode:'caps',key:'T'},ru:{mode:'caps',key:'R'}},
   slots: [{hkl:'ko',mode:'ko_hangul',name:'한국어'},{hkl:'en',mode:'default',name:'English'},{hkl:'ja',mode:'ja_hiragana',name:'日本語'}],
@@ -17,15 +17,19 @@ export async function command(action: string, payload: Record<string,unknown> = 
   if (native) return invoke<Snapshot>('engine_command', {action,payload});
   if (!preview) throw new Error('Lexift 데스크톱 앱에서 실행하세요.');
   // Explicit browser preview: no writes to the real application's settings.
+  if (action === 'set_options') memory.options = {...memory.options,...payload};
+  if (action === 'save_shortcuts') memory.shortcuts = structuredClone(payload.shortcuts) as Snapshot['shortcuts'];
   if (action === 'set_enabled') memory.enabled = Boolean(payload.enabled);
   if (action === 'set_feature') memory.features[payload.name as keyof typeof memory.features] = Boolean(payload.enabled);
   if (action === 'set_shortcut') memory.shortcuts[payload.name as keyof typeof memory.shortcuts] = {mode:String(payload.mode),key:String(payload.key)};
-  if (action === 'save_slots') memory.slots = structuredClone(payload.slots) as Snapshot['slots'];
+  if (action === 'save_slots') {
+    memory.slots = structuredClone(payload.slots) as Snapshot['slots'];
+    memory.firstRun=false;
+  }
   if (action === 'save_dictionary') memory.dictionary = structuredClone(payload.entries) as Snapshot['dictionary'];
   if (action === 'set_general') { const {language,...general} = payload; memory.general = {...memory.general,...general}; if (language) memory.language = String(language); }
   if (action === 'reset_defaults') memory = structuredClone(seed);
   return structuredClone(memory);
 }
 
-export async function host(action: string, payload: Record<string,unknown> = {}) { if (native) return invoke(action,payload); }
 export function bindingLabel(mode: string) { return ({caps:'Caps Lock',ctrl_shift:'Ctrl + Shift',ctrl_alt:'Ctrl + Alt'} as Record<string,string>)[mode] || mode; }

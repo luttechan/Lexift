@@ -5,5 +5,8 @@ export default defineConfig({
   plugins: [react()],
   clearScreen: false,
   server: { host: '127.0.0.1', port: 1420, strictPort: true },
-  build: { target: 'es2022', sourcemap: false },
+  build: {
+    target: 'es2022', sourcemap: false,
+    rollupOptions: {input: {main: 'index.html', startup: 'startup.html', surfaces: 'surfaces.html'}}
+  },
 });

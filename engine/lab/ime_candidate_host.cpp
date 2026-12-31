@@ -498,15 +498,16 @@ static void tick() {
                         hangulInput=input;queryId=id;gotCandidates=false;queryStrings.clear();
                         queryReadings=result.alternatives;queryReadingIndex=0;mergedCandidates.clear();mergedReadings.clear();queryCollect=false;
                         activeElement=DWORD(-1);queryComposition=queryConverted=false;
-                        queryActive=true;queryRetries=0;step=2;
+                        // Start composition in this tick after reading the pipe.
+                        // Conversion and collection still run on separate message turns.
+                        queryActive=true;queryRetries=0;step=queryInitialized?3:2;
                     }
                 }
             }
             if(!queryActive || !queryInitialized) return;
         }
         if(step==(queryServer?3:4)) {
-            auto result=reading::convert(hangulInput);
-            auto kana=queryServer?queryReadings[queryReadingIndex]:result.kana;
+            auto kana=queryServer?queryReadings[queryReadingIndex]:reading::convert(hangulInput).kana;
             gotCandidates=false;queryStrings.clear();
             HIMC c=ImmGetContext(editor);
             queryComposition=ImmSetCompositionStringW(c,SCS_SETSTR,kana.data(),(DWORD)kana.size()*2,nullptr,0)!=FALSE;

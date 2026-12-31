@@ -69,7 +69,7 @@ _ROWS = {
 '시작 알림 표시': ('Show startup notification','起動通知を表示','显示启动通知','顯示啟動通知','Notification au démarrage','Aviso al iniciar','Уведомление при запуске','Startbenachrichtigung anzeigen'),
 'Windows 로그인 시 자동 실행': ('Run at Windows sign-in','Windows ログイン時に起動','登录 Windows 时启动','登入 Windows 時啟動','Lancer avec Windows','Iniciar con Windows','Запускать с Windows','Mit Windows starten'),
 '창을 닫으면 Lexift가 종료됩니다.': ('Closing the window quits Lexift.','ウィンドウを閉じると終了します。','关闭窗口将退出 Lexift。','關閉視窗將結束 Lexift。','Fermer la fenêtre quitte Lexift.','Cerrar la ventana sale de Lexift.','Закрытие окна завершает Lexift.','Das Schließen beendet Lexift.'),
-'단축키': ('Shortcut','ショートカット','快捷键','快捷鍵','Raccourci','Atajo','Горячая клавиша','Tastenkürzel'),
+'단축키': ('Shortcuts','ショートカット','快捷键','快捷鍵','Raccourcis','Atajos','Горячие клавиши','Tastenkürzel'),
 '적용': ('Apply','適用','应用','套用','Appliquer','Aplicar','Применить','Übernehmen'),
 'CapsLock 단독 입력은 원래 기능을 유지합니다.': ('CapsLock alone still works normally.','CapsLock 単独では通常どおり動作します。','单独按 CapsLock 仍可正常使用。','單獨按 CapsLock 仍可正常使用。','CapsLock seul conserve sa fonction.','CapsLock solo funciona normalmente.','Отдельный CapsLock работает как обычно.','CapsLock allein funktioniert weiterhin normal.'),
 '단축키 확인': ('Confirm shortcut','ショートカット確認','确认快捷键','確認快捷鍵','Confirmer le raccourci','Confirmar atajo','Подтвердить сочетание','Tastenkürzel bestätigen'),

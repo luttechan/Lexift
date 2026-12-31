@@ -109,3 +109,130 @@ ROWS.update({
 })
 
 ROWS.update({'러시아어 입력 (시험)': ('Russian input (experimental)', 'ロシア語入力（試験）', '俄语输入（试验）', '俄語輸入（試驗）', 'Saisie russe (expérimentale)', 'Entrada rusa (experimental)', 'Русский ввод (эксперимент)', 'Russische Eingabe (Test)'), '발음에 따라 표기가 달라질 수 있습니다.': ('Pronunciation can have more than one spelling.', '発音から複数の表記が考えられます。', '同一发音可能有不同拼写。', '同一發音可能有不同拼寫。', 'Une prononciation peut avoir plusieurs graphies.', 'Una pronunciación puede tener varias grafías.', 'Одному произношению могут соответствовать разные написания.', 'Eine Aussprache kann mehrere Schreibweisen haben.'), '입력 방식': ('Input method', '入力方法', '输入方式', '輸入方式', 'Méthode de saisie', 'Método de entrada', 'Способ ввода', 'Eingabemethode'), '한글 발음': ('Korean pronunciation', 'ハングルの発音', '韩文注音', '韓文注音', 'Prononciation en coréen', 'Pronunciación en coreano', 'Корейская запись произношения', 'Koreanische Lautschrift'), '영문 발음': ('Latin pronunciation', 'ローマ字の発音', '拉丁字母注音', '拉丁字母注音', 'Transcription latine', 'Transcripción latina', 'Латинская транскрипция', 'Lateinische Lautschrift'), '발음 입력': ('Pronunciation', '発音を入力', '输入发音', '輸入發音', 'Prononciation', 'Pronunciación', 'Произношение', 'Lautschrift'), '후보 확인': ('Show candidates', '候補を表示', '查看候选', '查看候選', 'Afficher les candidats', 'Ver candidatos', 'Показать варианты', 'Vorschläge anzeigen'), '변환 끄기': ('Turn conversion off', '変換をオフ', '关闭转换', '關閉轉換', 'Désactiver', 'Desactivar', 'Выключить преобразование', 'Konvertierung ausschalten'), '입력창에서 사용': ('Use in text fields', '入力欄で使う', '在输入框中使用', '在輸入框中使用', 'Utiliser dans les champs de texte', 'Usar en campos de texto', 'Использовать в текстовых полях', 'In Textfeldern verwenden'), '러시아어 입력 중': ('Russian input active', 'ロシア語入力が有効', '俄语输入已开启', '俄語輸入已開啟', 'Saisie russe active', 'Entrada rusa activa', 'Русский ввод включён', 'Russische Eingabe aktiv'), '입력 방식에 맞는 한글 또는 영문 상태에서 입력하세요.': ('Use Korean or Latin input to match the selected method.', '選んだ方法に合わせて韓国語または英字入力で入力してください。', '请使用与所选方式对应的韩文或英文输入状态。', '請使用與所選方式對應的韓文或英文輸入狀態。', 'Utilisez le mode coréen ou latin correspondant.', 'Use el modo coreano o latino correspondiente.', 'Выберите корейский или латинский режим согласно способу ввода.', 'Verwenden Sie passend zur Auswahl koreanische oder lateinische Eingabe.'), '복사': ('Copy', 'コピー', '复制', '複製', 'Copier', 'Copiar', 'Копировать', 'Kopieren'), '복사했습니다.': ('Copied.', 'コピーしました。', '已复制。', '已複製。', 'Copié.', 'Copiado.', 'Скопировано.', 'Kopiert.'), '복사하지 못했습니다.': ('Could not copy.', 'コピーできませんでした。', '无法复制。', '無法複製。', 'Copie impossible.', 'No se pudo copiar.', 'Не удалось скопировать.', 'Kopieren fehlgeschlagen.')})
+
+# Added controls in 1.5.0. Same order as DATA.
+_DESKTOP_150 = """
+가나 → 로마자|Kana → Romaji|かな → ローマ字|假名 → 罗马字|假名 → 羅馬字|Kana → Rōmaji|Kana → Rōmaji|Кана → латиница|Kana → Rōmaji
+가운데|Center|中央|居中|置中|Centre|Centro|По центру|Mitte
+가져오기|Import|読み込み|导入|匯入|Importer|Importar|Импорт|Importieren
+가타카나|Katakana|カタカナ|片假名|片假名|Katakana|Katakana|Катакана|Katakana
+간체 → 번체|Simplified → Traditional|簡体字 → 繁体字|简体 → 繁体|簡體 → 繁體|Simplifié → Traditionnel|Simplificado → Tradicional|Упрощённые → традиционные|Kurzzeichen → Langzeichen
+건너뛰기|Skip|スキップ|跳过|略過|Ignorer|Omitir|Пропустить|Überspringen
+검색 결과 전체 선택|Select all results|検索結果をすべて選択|全选搜索结果|全選搜尋結果|Sélectionner tous les résultats|Seleccionar todos los resultados|Выбрать все результаты|Alle Treffer auswählen
+검색 결과가 없습니다.|No results|該当する項目がありません|没有结果|找不到結果|Aucun résultat|Sin resultados|Ничего не найдено|Keine Treffer
+결과|Result|変換結果|结果|結果|Résultat|Resultado|Результат|Ergebnis
+글자 크기|Text size|文字サイズ|字号|字級|Taille du texte|Tamaño de texto|Размер текста|Schriftgröße
+기본 단축키|Restore shortcuts|初期設定に戻す|恢复默认快捷键|還原預設快速鍵|Rétablir les raccourcis|Restablecer atajos|Сбросить сочетания|Tasten zurücksetzen
+기본 이름|Default name|既定の名前|默认名称|預設名稱|Nom par défaut|Nombre predeterminado|Исходное имя|Standardname
+기존 사전을 읽지 못했습니다.|Could not read the saved dictionary.|保存済みの辞書を読み込めません。|无法读取已保存的词典。|無法讀取已儲存的字典。|Impossible de lire le dictionnaire enregistré.|No se pudo leer el diccionario guardado.|Не удалось прочитать сохранённый словарь.|Das gespeicherte Wörterbuch konnte nicht gelesen werden.
+끝에서 처음으로 이동|Wrap selection|選択を循環|循环选择|循環選取|Sélection en boucle|Selección circular|Циклический выбор|Auswahl umlaufen lassen
+내보내기|Export|書き出し|导出|匯出|Exporter|Exportar|Экспорт|Exportieren
+너비|Width|幅|宽度|寬度|Largeur|Ancho|Ширина|Breite
+다른 곳에서 사전이 변경되었습니다.|The dictionary changed outside this window.|別の画面で辞書が変更されました。|词典已在其他地方更改。|字典已在其他地方變更。|Le dictionnaire a été modifié ailleurs.|El diccionario se modificó en otra ventana.|Словарь изменён в другом окне.|Das Wörterbuch wurde in einem anderen Fenster geändert.
+다시 실행|Redo|やり直す|重做|重做|Rétablir|Rehacer|Повторить|Wiederholen
+다음|Next|次へ|下一页|下一頁|Suivant|Siguiente|Далее|Weiter
+단어 검색|Search words|単語を検索|搜索词条|搜尋詞條|Rechercher un mot|Buscar palabras|Поиск слов|Wörter suchen
+단축키 안내|Shortcut hints|キー操作の表示|显示快捷键|顯示快速鍵|Afficher les raccourcis|Mostrar atajos|Подсказки клавиш|Tastenhinweise
+대치어순|By replacement|変換後の文字順|按替换文本|依取代文字|Par remplacement|Por sustitución|По замене|Nach Ersetzung
+덮어쓰기|Overwrite|上書き|覆盖|覆寫|Écraser|Sobrescribir|Заменить|Überschreiben
+독음 표시|Show reading|読みを表示|显示读音|顯示讀音|Afficher la lecture|Mostrar lectura|Показывать чтение|Lesung anzeigen
+동작 줄이기|Reduce motion|動きを減らす|减少动画|減少動態效果|Réduire les animations|Reducir movimiento|Меньше анимации|Weniger Bewegung
+되돌리기|Discard changes|変更を破棄|放弃更改|捨棄變更|Annuler les modifications|Descartar cambios|Отменить изменения|Änderungen verwerfen
+등록순|Order added|登録順|按添加顺序|依新增順序|Ordre d’ajout|Orden de registro|По добавлению|Nach Eintrag
+로마자 → 키릴 문자|Latin → Cyrillic|ラテン文字 → キリル文字|拉丁字母 → 西里尔字母|拉丁字母 → 西里爾字母|Latin → Cyrillique|Latino → Cirílico|Латиница → кириллица|Lateinisch → Kyrillisch
+마우스 옆|By the pointer|マウスの横|跟随鼠标|滑鼠旁|Près du pointeur|Junto al puntero|Рядом с указателем|Am Mauszeiger
+마지막 선택 기억|Remember last selection|前回の選択を記憶|记住上次选择|記住上次選擇|Mémoriser la sélection|Recordar la última selección|Запоминать выбор|Letzte Auswahl merken
+메뉴 찾기|Find a menu|メニュー検索|搜索菜单|搜尋選單|Rechercher un menu|Buscar menú|Поиск по меню|Menü suchen
+모두 적용|Apply all|すべて適用|全部应用|全部套用|Tout appliquer|Aplicar todo|Применить всё|Alle anwenden
+모두 추가|Add all|すべて追加|全部添加|全部新增|Tout ajouter|Añadir todo|Добавить все|Alle hinzufügen
+모든 언어|All languages|すべての言語|所有语言|所有語言|Toutes les langues|Todos los idiomas|Все языки|Alle Sprachen
+문자 도구|Text tools|文字ツール|文本工具|文字工具|Outils de texte|Herramientas de texto|Текстовые инструменты|Textwerkzeuge
+문자 폭|Width|文字幅|字符宽度|字元寬度|Largeur|Ancho|Ширина|Zeichenbreite
+미리 듣기|Play sound|試聴|试听|試聽|Écouter|Escuchar|Прослушать|Anhören
+반각 영숫자|Half-width Latin|半角英数字|半角英数字|半形英數字|Latin demi-chasse|Latinos de medio ancho|Узкие символы|Halbbreite Zeichen
+밝게|Light|ライト|浅色|淺色|Clair|Claro|Светлая|Hell
+번체 → 간체|Traditional → Simplified|繁体字 → 簡体字|繁体 → 简体|繁體 → 簡體|Traditionnel → Simplifié|Tradicional → Simplificado|Традиционные → упрощённые|Langzeichen → Kurzzeichen
+변환|Convert|変換|转换|轉換|Convertir|Convertir|Преобразовать|Umwandeln
+변환 상태 알림|Conversion notifications|変換状態の通知|转换状态通知|轉換狀態通知|État de conversion|Avisos de conversión|Уведомления о преобразовании|Umwandlungsstatus anzeigen
+병음 → 주음부호|Pinyin → Zhuyin|ピンイン → 注音符号|拼音 → 注音|拼音 → 注音|Pinyin → Zhuyin|Pinyin → Zhuyin|Пиньинь → чжуинь|Pinyin → Zhuyin
+병음을 후보에 추가|Include Pinyin in candidates|候補にピンインを追加|在候选中加入拼音|在候選字中加入拼音|Inclure le pinyin|Incluir pinyin en candidatos|Добавить пиньинь в список|Pinyin mit anzeigen
+복제|Duplicate|複製|复制一项|建立副本|Dupliquer|Duplicar|Дублировать|Duplizieren
+사용 안 함|Off|オフ|关闭|關閉|Désactivé|Desactivado|Выкл.|Aus
+사전 전체 교체|Replace dictionary|辞書全体を置換|替换整个词典|取代整份字典|Remplacer le dictionnaire|Reemplazar diccionario|Заменить словарь|Wörterbuch ersetzen
+새로 고침|Refresh|再読み込み|刷新|重新整理|Actualiser|Actualizar|Обновить|Aktualisieren
+선택 삭제|Delete selection|選択項目を削除|删除所选项|刪除所選項目|Supprimer la sélection|Eliminar selección|Удалить выбранное|Auswahl löschen
+선택 해제|Clear selection|選択解除|取消选择|取消選取|Désélectionner|Deseleccionar|Снять выделение|Auswahl aufheben
+설정 데이터가 너무 큽니다.|Settings are too large.|設定データが大きすぎます。|设置数据过大。|設定資料過大。|Les données sont trop volumineuses.|Los datos son demasiado grandes.|Слишком большой объём настроек.|Die Einstellungsdaten sind zu groß.
+성조 → 숫자|Tone marks → Numbers|声調記号 → 数字|声调 → 数字|聲調 → 數字|Tons → Chiffres|Tonos → Números|Тоны → цифры|Tonzeichen → Zahlen
+성조 제거|Remove tones|声調を削除|移除声调|移除聲調|Retirer les tons|Quitar tonos|Убрать тоны|Tonzeichen entfernen
+순서 변경|Reorder|並べ替え|调整顺序|調整順序|Réorganiser|Reordenar|Изменить порядок|Neu anordnen
+순서대로 전환|Cycle|順に切り替え|循环切换|循環切換|En boucle|Alternar|По кругу|Durchwechseln
+숫자 → 성조|Numbers → Tone marks|数字 → 声調記号|数字 → 声调|數字 → 聲調|Chiffres → Tons|Números → Tonos|Цифры → тоны|Zahlen → Tonzeichen
+시스템|System|システム|跟随系统|跟隨系統|Système|Sistema|Системная|System
+시작할 때 업데이트 확인|Check for updates on startup|起動時に更新を確認|启动时检查更新|啟動時檢查更新|Vérifier les mises à jour au démarrage|Buscar actualizaciones al iniciar|Искать обновления при запуске|Beim Start nach Updates suchen
+실행 취소|Undo|元に戻す|撤销|復原|Annuler|Deshacer|Отменить|Rückgängig
+어둡게|Dark|ダーク|深色|深色|Sombre|Oscuro|Тёмная|Dunkel
+언어 일괄 변경|Change language|言語を一括変更|批量更改语言|批次變更語言|Changer la langue|Cambiar idioma|Сменить язык|Sprache ändern
+언어 필터|Filter by language|言語で絞り込み|筛选语言|篩選語言|Filtrer par langue|Filtrar por idioma|По языку|Nach Sprache filtern
+역방향|Reverse|逆方向|反向|反向|Inverser|Invertir|Наоборот|Umkehren
+영문 자판 → 한글|QWERTY → Hangul|英字キー → ハングル|英文键位 → 韩文|英文鍵位 → 韓文|QWERTY → Hangeul|QWERTY → Hangul|QWERTY → хангыль|QWERTY → Hangul
+오류|Errors|エラー|错误|錯誤|Erreurs|Errores|Ошибки|Fehler
+오른쪽 아래|Bottom right|右下|右下角|右下角|En bas à droite|Abajo a la derecha|Справа внизу|Unten rechts
+원문|Original|原文|原文|原文|Original|Original|Исходный текст|Original
+원문으로 사용|Use as input|原文に移す|用作原文|設為原文|Utiliser comme source|Usar como entrada|Использовать как исходный текст|Als Eingabe verwenden
+이전|Back|戻る|返回|返回|Retour|Atrás|Назад|Zurück
+이전 크기|Restore window|元のサイズに戻す|还原窗口|還原視窗|Restaurer la fenêtre|Restaurar ventana|Восстановить окно|Fenster wiederherstellen
+일본어 첫 후보|First Japanese candidate|日本語の第一候補|日语首选项|日文第一候選|Premier choix en japonais|Primera opción en japonés|Первый вариант для японского|Erster japanischer Vorschlag
+입력기 순서|IME order|IMEの順序|输入法顺序|輸入法順序|Ordre de l’IME|Orden del IME|Порядок IME|IME-Reihenfolge
+자동 닫기|Auto-close|自動で閉じる|自动关闭|自動關閉|Fermeture auto|Cierre automático|Автозакрытие|Automatisch schließen
+전각 영숫자|Full-width Latin|全角英数字|全角英数字|全形英數字|Latin pleine chasse|Latinos de ancho completo|Широкие символы|Vollbreite Zeichen
+전체|All|すべて|全部|全部|Tout|Todo|Все|Alle
+정렬|Sort|並べ替え|排序|排序|Trier|Ordenar|Сортировка|Sortieren
+좁은 간격|Compact spacing|間隔を狭くする|紧凑间距|縮小間距|Espacement compact|Espaciado compacto|Компактный вид|Kompakte Abstände
+중복|Duplicates|重複|重复|重複|Doublons|Duplicados|Повторы|Duplikate
+중복 처리|Duplicates|重複時の処理|重复项处理|重複項目處理|En cas de doublon|Si hay duplicados|При совпадении|Bei Duplikaten
+지우기|Clear|クリア|清除|清除|Effacer|Borrar|Очистить|Leeren
+최신순|Newest first|新しい順|最新优先|最新優先|Plus récents|Más recientes|Сначала новые|Neueste zuerst
+추가|New|追加|新增|新增|Ajouts|Nuevos|Новые|Neu
+커서 아래|Below caret|カーソルの下|光标下方|游標下方|Sous le curseur|Debajo del cursor|Под курсором|Unter dem Cursor
+커서 옆에 언어 표시|Show language at caret|カーソル横に言語を表示|在光标旁显示语言|在游標旁顯示語言|Langue près du curseur|Idioma junto al cursor|Язык у курсора|Sprache am Cursor anzeigen
+커서 위|Above caret|カーソルの上|光标上方|游標上方|Au-dessus du curseur|Encima del cursor|Над курсором|Über dem Cursor
+키릴 문자 → 로마자|Cyrillic → Latin|キリル文字 → ラテン文字|西里尔字母 → 拉丁字母|西里爾字母 → 拉丁字母|Cyrillique → Latin|Cirílico → Latino|Кириллица → латиница|Kyrillisch → Lateinisch
+키워드순|By keyword|キーワード順|按关键词|依關鍵字|Par mot-clé|Por palabra clave|По ключу|Nach Stichwort
+테마|Theme|テーマ|主题|主題|Thème|Tema|Тема|Design
+파일 선택|Choose file|ファイルを選択|选择文件|選擇檔案|Choisir un fichier|Elegir archivo|Выбрать файл|Datei auswählen
+파일 형식을 확인하세요.|Check the file format.|ファイル形式を確認してください。|请检查文件格式。|請檢查檔案格式。|Vérifiez le format du fichier.|Comprueba el formato del archivo.|Проверьте формат файла.|Dateiformat prüfen.
+페이지|Page|ページ|页码|頁碼|Page|Página|Страница|Seite
+표 붙여넣기|Paste table|表を貼り付け|粘贴表格|貼上表格|Coller un tableau|Pegar tabla|Вставить таблицу|Tabelle einfügen
+표시 시간|Duration|表示時間|显示时长|顯示時間|Durée|Duración|Длительность|Anzeigedauer
+표시 위치|Position|表示位置|显示位置|顯示位置|Position|Posición|Положение|Position
+표시 행 수|Visible rows|表示行数|显示行数|顯示列數|Lignes visibles|Filas visibles|Видимые строки|Sichtbare Zeilen
+한 줄에 표시할 언어|Languages per row|1行の言語数|每行语言数|每列語言數|Langues par ligne|Idiomas por fila|Языков в строке|Sprachen pro Zeile
+한글 → 영문 자판|Hangul → QWERTY|ハングル → 英字キー|韩文 → 英文键位|韓文 → 英文鍵位|Hangeul → QWERTY|Hangul → QWERTY|Хангыль → QWERTY|Hangul → QWERTY
+화면|Display|表示|显示|顯示|Affichage|Pantalla|Экран|Anzeige
+화면 하단|Bottom|画面下部|屏幕底部|螢幕下方|En bas|Abajo|Внизу|Unten
+화면과 입력|Display & input|表示と入力|显示与输入|顯示與輸入|Affichage et saisie|Pantalla y entrada|Экран и ввод|Anzeige und Eingabe
+후보 임시 저장|Cache candidates|候補を一時保存|缓存候选词|暫存候選字|Mémoriser les suggestions|Guardar candidatos en caché|Кэшировать варианты|Vorschläge zwischenspeichern
+후보 캐시|Candidate cache|候補キャッシュ|候选词缓存|候選字快取|Cache des suggestions|Caché de candidatos|Кэш вариантов|Vorschlagsspeicher
+후보창|Candidates|候補ウィンドウ|候选窗|候選視窗|Suggestions|Candidatos|Варианты|Vorschläge
+히라가나|Hiragana|ひらがな|平假名|平假名|Hiragana|Hiragana|Хирагана|Hiragana
+기본|Default|既定|默认|預設|Par défaut|Predeterminado|По умолчанию|Standard
+영문 발음을 확인하세요.|Check the Latin spelling.|ローマ字のつづりを確認してください。|请检查拉丁字母拼写。|請檢查拉丁字母拼法。|Vérifiez la transcription latine.|Comprueba la transcripción latina.|Проверьте запись латиницей.|Lateinische Schreibweise prüfen.
+입력 내용을 확인하세요.|Check your input.|入力内容を確認してください。|请检查输入内容。|請檢查輸入內容。|Vérifiez la saisie.|Comprueba el texto.|Проверьте ввод.|Eingabe prüfen.
+저장하지 못했습니다.|Could not save.|保存できませんでした。|无法保存。|無法儲存。|Échec de l’enregistrement.|No se pudo guardar.|Не удалось сохранить.|Speichern fehlgeschlagen.
+Lexift 데스크톱 앱에서 실행하세요.|Open the Lexift desktop app.|Lexift アプリで開いてください。|请打开 Lexift 桌面应用。|請開啟 Lexift 桌面應用程式。|Ouvrez Lexift sur votre ordinateur.|Abre la aplicación de escritorio Lexift.|Откройте приложение Lexift.|Lexift auf dem Desktop öffnen.
+사이드바 접기|Collapse sidebar|サイドバーを閉じる|收起侧边栏|收合側邊欄|Réduire la barre latérale|Contraer barra lateral|Свернуть меню|Seitenleiste einklappen
+사이드바 펼치기|Expand sidebar|サイドバーを開く|展开侧边栏|展開側邊欄|Développer la barre latérale|Expandir barra lateral|Развернуть меню|Seitenleiste ausklappen
+입력 예시|Typing examples|入力例|输入示例|輸入範例|Exemples de saisie|Ejemplos de entrada|Примеры ввода|Eingabebeispiele
+예시 바꾸기|Next example|次の例|下一个示例|下一個範例|Exemple suivant|Siguiente ejemplo|Другой пример|Nächstes Beispiel
+입력 설정|Input|入力設定|输入设置|輸入設定|Saisie|Entrada|Ввод|Eingabe
+작업 도구|Tools|ツール|工具|工具|Outils|Herramientas|Инструменты|Werkzeuge
+환경 설정|Preferences|環境設定|偏好设置|偏好設定|Préférences|Preferencias|Настройки|Einstellungen
+설정 초기화|Reset preferences|設定をリセット|重置设置|重設設定|Réinitialiser les préférences|Restablecer preferencias|Сброс настроек|Einstellungen zurücksetzen
+시작할 때 일본어 사전 미리 열기|Preload Japanese dictionary at startup|起動時に日本語辞書を読み込む|启动时预加载日语词典|啟動時預載日語辭典|Charger le dictionnaire japonais au démarrage|Precargar el diccionario japonés al iniciar|Загружать японский словарь при запуске|Japanisches Wörterbuch beim Start laden
+"""
+for line in _DESKTOP_150.strip().splitlines():
+    key, *translations=line.split('|')
+    if len(translations)!=8 or not all(translations):
+        raise ValueError(key)
+    ROWS[key]=tuple(translations)

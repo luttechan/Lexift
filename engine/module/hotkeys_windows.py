@@ -35,7 +35,7 @@ def key_vk(key: str) -> int:
     key = key.upper().strip()
     if len(key) == 1 and key in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789":
         return ord(key)
-    if key.startswith("F") and key[1:].isdigit() and 1 <= int(key[1:]) <= 12:
+    if key in KEY_LABELS and key.startswith("F"):
         return 0x70 + int(key[1:]) - 1
     raise ValueError(f"지원하지 않는 단축키: {key}")
 
@@ -46,6 +46,7 @@ class HotkeyBinding:
     key: str = "Q"
 
     def __post_init__(self):
+        if not isinstance(self.key,str) or not isinstance(self.mode,str):raise ValueError('단축키 기능을 확인하세요.')
         object.__setattr__(self, 'key', self.key.upper().strip())
         if self.mode not in MODES:
             raise ValueError(f"지원하지 않는 조합: {self.mode}")
